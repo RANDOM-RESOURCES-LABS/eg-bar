@@ -1,0 +1,803 @@
+"""Turn source results into what the bar shows: problems with fixes, sections of lines, title and level.
+
+Ported from the old EG Bar's eg_bar.py (same wording, same thresholds) plus the new Proxies and Harnesses parts.
+Each section is built on its own: a bug or bad data in one becomes an 'unknown' line there, never a crash."""
+
+from __future__ import annotations
+
+import time
+from collections import Counter
+from collections.abc import Callable
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from egbar import money
+from egbar.config import Config
+from egbar.model import Action, Event, Level, Line, Link, Problem, Section, SourceResult, Status
+from egbar.state import State
+
+STALE_PLAN_S = 6 * 3600
+EVENTS_KEPT = 20
+
+NAMES = (  # upstream model id fragment -> name shown
+    ("nemotron-3.5-super", "Nemotron 3.5 Super"),
+    ("nemotron-3-ultra", "Nemotron Ultra"),
+    ("nemotron-3.5-lightning", "Nemotron Lightning"),
+    ("mistral-large", "Mistral Large 4"),
+    ("laguna", "Poolside Laguna"),
+    ("minimax", "MiniMax"),
+    ("kimi", "Kimi K3.1 Pro"),
+    ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+    ("rerank-v5", "Cohere rerank"),
+    ("embed-v5", "Cohere embed"),
+    ("bge-m3", "Cloudflare bge-m3"),
+)
+PROVIDER_NAMES = {"groq": "Groq", "cerebras": "Cerebras"}
+ALIAS_PROVIDER = {
+    "cheap-first": "cerebras",
+    "gemini-flash": "gemini",
+    "groq-fast": "groq",
+    "cohere-rerank": "cohere",
+    "cohere-embed": "cohere",
+    "cf-embed": "openai",
+}
+ALIAS_MODEL = {
+    "gemini-flash": "gemini-3.5-flash-lite",
+    "cohere-rerank": "rerank-v5",
+    "cohere-embed": "embed-v5",
+    "cf-embed": "bge-m3",
+    "groq-fast": "Groq gpt-oss-120b",
+}
+
+
+# ---------- small helpers ----------
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def ago(seconds: float) -> str:
+    s = int(max(0, seconds))
+    return "just now" if s < 60 else f"{s // 60} min ago" if s < 3600 else f"{s // 3600} h ago"
+
+
+def pct_level(p: int, cfg: Config) -> Level:
+    t = cfg.thresholds
+    return "good" if p < t.plan_warn else "warn" if p < t.plan_bad else "bad"
+
+
+def ok_level(good: bool) -> Level:
+    return "good" if good else "bad"
+
+
+def provider(r: dict[str, Any]) -> str | None:
+    """Provider of a usage row. Old rows have no provider field: tell it from the model id."""
+    p = r.get("provider")
+    if p:
+        return str(p)
+    m = str(r.get("model") or "")
+    if not m:
+        return None
+    if m in ALIAS_PROVIDER:
+        return ALIAS_PROVIDER[m]
+    if m.startswith("openai/gpt-oss") or "groq" in m:
+        return "groq"
+    if m.startswith("gpt-oss"):
+        return "cerebras"
+    if m.startswith("gemini"):
+        return "gemini"
+    if m.startswith(("rerank-", "embed-")):
+        return "cohere"
+    if m.startswith("@cf/"):
+        return "openai"
+    return "nvidia_nim"
+
+
+def is_busy(r: dict[str, Any]) -> bool:
+    """Refused for a rate limit: the next model in the chain answered."""
+    e = str(r.get("error"))
+    return "429" in e or "RateLimitError" in e
+
+
+def model_name(r: dict[str, Any]) -> str:
+    m = str(r.get("model") or "")
+    if not m:
+        return "Unknown model"
+    if "gpt-oss" in m or m == "cheap-first":
+        p = provider(r) or "unknown"
+        return f"{PROVIDER_NAMES.get(p, p)} gpt-oss-120b"
+    m = ALIAS_MODEL.get(m, m)
+    return next((n for frag, n in NAMES if frag in m), m.split("/")[-1])
+
+
+def day_start(now: float) -> float:
+    t = time.localtime(now)
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def free_models(rows: list[dict[str, Any]], now: float) -> dict[str, Any]:
+    """Today's calls through the proxy, per model, plus live headroom (port of the old free_models)."""
+    t0 = day_start(now)
+    rows = sorted((r for r in rows if r["ts"] >= t0), key=lambda r: r["ts"])
+    refused = [r for r in rows if not r.get("model")]
+    rows = [r for r in rows if r.get("model")]
+    cached = [r for r in rows if r.get("cache")]
+    rows = [r for r in rows if not r.get("cache")]
+    nv = [r for r in rows if provider(r) == "nvidia_nim"]
+    by = Counter(provider(r) for r in rows)
+    per: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        d = per.setdefault(model_name(r), {"n": 0, "ok": 0, "busy": 0, "ms": [], "last": 0, "in": 0, "out": 0})
+        d["n"] += 1
+        d["ok"] += bool(r.get("ok"))
+        d["busy"] += is_busy(r)
+        d["last"] = r["ts"]
+        d["in"] += int(r.get("in") or 0)
+        d["out"] += int(r.get("out") or 0)
+        if r.get("ok") and r.get("ms"):
+            d["ms"].append(r["ms"])
+
+    def left(p: str) -> dict[str, Any] | None:
+        return next((r for r in reversed(rows) if provider(r) == p and r.get("rl_req") is not None), None)
+
+    def busy(since: float) -> int:
+        return sum(is_busy(r) for r in nv if r["ts"] > now - since)
+
+    groq_left, cb_left = left("groq"), left("cerebras")
+    return {
+        "per": sorted(per.items(), key=lambda kv: -kv[1]["n"]),
+        "nv_today": len(nv),
+        "nv_min": sum(r["ts"] > now - 60 for r in nv),
+        "nv_busy_today": busy(86400),
+        "nv_busy_5m": busy(300),
+        "groq_today": by["groq"],
+        "groq_left": groq_left.get("rl_req") if groq_left else None,
+        "groq_tok": groq_left.get("rl_tok") if groq_left else None,
+        "cb_today": by["cerebras"],
+        "cb_left": cb_left.get("rl_req") if cb_left else None,
+        "cb_tok": cb_left.get("rl_tok") if cb_left else None,
+        "gemini_today": by["gemini"],
+        "gemini_busy": sum(provider(r) == "gemini" and not r.get("ok") for r in rows),
+        "cf_today": sum(
+            provider(r) == "openai" and ("@cf/" in str(r.get("model")) or r.get("model") == "cf-embed") for r in rows
+        ),
+        "refused": len(refused),
+        "refused_last": refused[-1]["ts"] if refused else None,
+        "other_fails": sum(not r.get("ok") and not is_busy(r) for r in rows),
+        "tok_in": sum(int(r.get("in") or 0) for r in rows),
+        "tok_out": sum(int(r.get("out") or 0) for r in rows),
+        "cache_hits": len(cached),
+    }
+
+
+def record_events(state: State, problems: list[Problem], now: float) -> list[Event]:
+    """Keep the last 20 changes (a problem starting or clearing). Newest first."""
+    with state.lock:
+        before = set(state.get("open", []))
+        cur = {p.text for p in problems}
+        ev = list(state.get("events", []))
+        ev += [{"t": now, "text": x, "kind": "started"} for x in sorted(cur - before)]
+        ev += [{"t": now, "text": x, "kind": "cleared"} for x in sorted(before - cur)]
+        ev = ev[-EVENTS_KEPT:]
+        state.set("events", ev)
+        state.set("open", sorted(cur))
+    out = []
+    for e in reversed(ev):
+        if isinstance(e, dict) and e.get("kind") in ("started", "cleared"):
+            out.append(Event(t=float(e.get("t", 0)), text=str(e.get("text", "")), kind=e["kind"]))
+    return out
+
+
+def _counter(state: State, name: str, checked_at: float, miss: bool) -> int:
+    """Consecutive misses of one source, counted once per check (not once per screen update)."""
+    with state.lock:
+        seen = state.get(f"{name}_seen")
+        n = int(state.get(f"{name}_miss", 0))
+        if seen != checked_at:
+            n = n + 1 if miss else 0
+            state.set(f"{name}_seen", checked_at)
+            state.set(f"{name}_miss", n)
+        return n
+
+
+# ---------- the builder ----------
+class Builder:
+    def __init__(self, results: dict[str, SourceResult], state: State, cfg: Config, now: float) -> None:
+        self.r = results
+        self.state = state
+        self.cfg = cfg
+        self.now = now
+        self.problems: list[Problem] = []
+
+    def get(self, name: str) -> SourceResult:
+        return self.r.get(name) or SourceResult.fail(name, "not checked yet")
+
+    # --- shared facts ---
+    def http_ok(self) -> bool | None:
+        pr = self.get("proxy_routes")
+        if not pr.ok:
+            return None
+        return bool(pr.data.get("using"))
+
+    def forge_info(self) -> dict[str, Any] | None:
+        f = self.get("forge")
+        return f.data.get("info") if f.ok else None
+
+    def tailscale_on(self) -> bool:
+        t = self.get("tailscale")
+        return t.ok and t.data.get("state") == "on"
+
+    # --- problems (port of collect()) ---
+    def find_problems(self) -> tuple[bool, bool]:
+        """Returns (forge_up, forge_grace)."""
+        f = self.get("forge")
+        info = self.forge_info()
+        http_ok = self.http_ok()
+        grace = False
+        if f.error == "not checked yet":
+            return False, False
+        miss = _counter(self.state, "forge", f.checked_at, info is None)
+        th = self.cfg.thresholds
+        if info is None and http_ok and miss < 3:
+            grace = True  # serving but the check was slow (e.g. just booted): alert only if it lasts 3 checks
+        elif info is None:
+            fix = "Use Wake EG-FORGE below; if it stays off, check its power."
+            if not self.tailscale_on():
+                fix += " Away from home? Turn Tailscale on (it is off on this computer)."
+            text = f.error if f.error.startswith("EG-FORGE") else f"EG-FORGE check failed: {f.error}"
+            self.problems.append(Problem(text, fix))
+        else:
+            host = self.cfg.forge.ssh_host
+            if info["proxy"] != "healthy":
+                self.problems.append(
+                    Problem(
+                        f"AI proxy is {info['proxy']}",
+                        f"ssh {host} 'cd /opt/stacks/ai-proxy && docker compose up -d && "
+                        "docker logs --tail 30 ai-proxy-litellm'",
+                    )
+                )
+            with self.state.lock:
+                prev = self.state.get("restarts")
+                if self.state.get("restarts_seen") != f.checked_at:
+                    self.state.set("restarts_prev", prev)
+                    self.state.set("restarts", info["restarts"])
+                    self.state.set("restarts_seen", f.checked_at)
+                before = self.state.get("restarts_prev")
+            if isinstance(before, int) and info["restarts"] > before:
+                self.problems.append(
+                    Problem(
+                        "AI proxy restarted since the last check",
+                        f"ssh {host} 'docker logs --tail 50 ai-proxy-litellm'",
+                    )
+                )
+            if info["ctrl"] != "active":
+                self.problems.append(
+                    Problem(
+                        f"EG CTRL is {info['ctrl'] or 'unknown'}",
+                        f"ssh {host} 'sudo systemctl restart eg-ctrl; journalctl -u eg-ctrl -n 30 --no-pager'",
+                    )
+                )
+            if info["backup"] != "success" or info["mirror"] != "success":
+                self.problems.append(
+                    Problem(
+                        "Last backup or USB mirror failed",
+                        f"ssh {host} 'journalctl -u chronos-backup -u eg-forge-mirror -n 40 --no-pager'",
+                    )
+                )
+            if info["disk"] >= th.disk_bad:
+                self.problems.append(
+                    Problem(
+                        f"Disk {info['disk']}% full", f"ssh {host} 'sudo du -xh / --max-depth=2 | sort -h | tail -15'"
+                    )
+                )
+            if _ram(info) < th.ram_low_dec():
+                self.problems.append(
+                    Problem(f"Only {info['ram_gb']} GB memory free", f"ssh {host} 'docker stats --no-stream'")
+                )
+            pr = self.get("proxy_routes")
+            if pr.ok:
+                http_miss = _counter(self.state, "http", pr.checked_at, not http_ok)
+                if info["proxy"] == "healthy" and http_miss >= 2:  # one slow answer is not an outage
+                    self.problems.append(
+                        Problem(
+                            "Proxy is up on the server but this computer cannot reach port 4000",
+                            "Check you are on the home network, or turn Tailscale on.",
+                        )
+                    )
+        ds = self.get("deepseek")
+        if ds.ok and ds.data["balance"] < th.deepseek_low_dec():
+            self.problems.append(
+                Problem(
+                    f"DeepSeek balance low: {money.usd(ds.data['balance'])}", "https://platform.deepseek.com/top_up"
+                )
+            )
+        return info is not None, grace
+
+    # --- sections ---
+    def proxies(self) -> Section:
+        lines: list[Line] = []
+        pr = self.get("proxy_routes")
+        if not pr.ok:
+            lines.append(Line(f"AI proxy: unknown ({pr.error})", "quiet"))
+        else:
+            using = pr.data.get("using")
+            routes = pr.data.get("routes", [])
+            up = next((r for r in routes if r["up"]), None)
+            if up:
+                lines.append(
+                    Line(
+                        f"AI proxy: up via {using} ({up['ms']} ms)",
+                        "good",
+                        "The tools use the first route that answers.",
+                    )
+                )
+            else:
+                lines.append(
+                    Line(
+                        "AI proxy: not reachable on any route", "bad", "Tunnel, home network and Tailscale all failed."
+                    )
+                )
+            for r in routes:
+                state = f"up · {r['ms']} ms" if r["up"] else f"down ({r['error']})"
+                lines.append(Line(f"  {r['name'].capitalize()} {r['addr']}: {state}", "good" if r["up"] else "quiet"))
+        lm = self.get("local_models")
+        if not lm.ok:
+            lines.append(Line(f"Local models: unknown ({lm.error})", "quiet"))
+        else:
+            routes = lm.data.get("routes", [])
+            detail = " · ".join(
+                f"{r['name']} {r['addr']}: " + (f"up {r['ms']} ms" if r["up"] else f"down ({r['error']})")
+                for r in routes
+            )
+            if lm.data.get("using"):
+                lines.append(Line(f"Local models (router :8080): up via {lm.data['using']}", "good", detail))
+            else:
+                lines.append(Line("Local models (router :8080): not answering", "warn", detail))
+        lines.append(self.best_now())
+        return Section("proxies", "Proxies", lines)
+
+    def best_now(self) -> Line:
+        fm = self.fm()
+        if self.forge_info() is None and not self.http_ok():
+            best = "DeepSeek Flash (EG-FORGE proxy unreachable)"
+        elif not self.http_ok():
+            best = "DeepSeek Flash (this computer cannot reach the proxy)"
+        elif fm["nv_busy_5m"]:
+            best = "cheap-first: Cerebras, then Groq, then Gemini (NVIDIA rate-limited in the last 5 min)"
+        else:
+            best = "Nemotron 3.5 Super (free, reads images, no recent limits)"
+        why = best[best.index("(") + 1 : -1] if "(" in best else ""
+        return Line(f"Best now: {best.split(' (')[0]}", "best", why)
+
+    _fm: dict[str, Any] | None = None
+
+    def usage_rows(self) -> tuple[list[dict[str, Any]], str]:
+        local = self.get("usage_log")
+        rows = list(local.data.get("rows", [])) if local.ok else []
+        f = self.get("forge")
+        rows += list(f.data.get("rows") or [])
+        note = ""
+        if not f.ok:
+            at = f.data.get("rows_at")
+            if at:
+                when = time.strftime("%H:%M", time.localtime(at))
+                note = f"EG-FORGE unreachable: server calls are from the last copy ({when})"
+            else:
+                note = "EG-FORGE unreachable: only this computer's log is counted"
+        return rows, note
+
+    def fm(self) -> dict[str, Any]:
+        if self._fm is None:
+            rows, note = self.usage_rows()
+            self._fm = free_models(rows, self.now)
+            self._fm["note"] = note
+        return self._fm
+
+    def plan_lines(self) -> list[Line]:
+        cp = self.get("claude_plan")
+        if not cp.ok:
+            return [Line(f"Claude plan: unknown ({cp.error})", "quiet")]
+        plan, age = cp.data["plan"], cp.data["age"]
+        fresh = age is not None and age < STALE_PLAN_S
+        labels = {"five_hour": "5-hour", "seven_day": "Weekly"}
+        lines = [
+            Line(f"Claude {labels[k]}: {p}% used", pct_level(p, self.cfg) if fresh else "quiet")
+            for k, p in plan.items()
+        ]
+        if age is None:
+            lines.append(Line("Claude plan: no data yet", "quiet", "Written by the Claude Code status line."))
+        elif not fresh:
+            lines.append(
+                Line(
+                    f"Claude plan last seen {int(age // 3600)} h ago",
+                    "quiet",
+                    "Only Claude Code sessions update this; the Claude app does not report it.",
+                )
+            )
+        else:
+            lines.append(Line(f"Claude plan updated {int(age // 60)} min ago", "quiet"))
+        return lines
+
+    def model_lines(self) -> list[Line]:
+        fm = self.fm()
+        th = self.cfg.thresholds
+        lines: list[Line] = []
+        for n, d in fm["per"][:7]:
+            real = d["n"] - d["busy"]
+            ok_pct = round(100 * d["ok"] / real) if real else 100
+            bits = [f"{ok_pct}% ok"]
+            if d["busy"]:
+                bits.append(f"{d['busy']} busy (another model answered)")
+            if d["ms"]:
+                bits.append(f"{sum(d['ms']) / len(d['ms']) / 1000:.1f} s average")
+            bits += [f"last used {ago(self.now - d['last'])}", f"{d['in']:,} tokens in / {d['out']:,} out"]
+            lvl: Level = "good" if ok_pct >= 90 else "warn" if ok_pct >= 60 else "bad"
+            lines.append(Line(f"{n} · {plural(d['n'], 'call')}", lvl, " · ".join(bits)))
+        if not fm["per"]:
+            lines.append(Line("No free-model calls yet today", "quiet", fm["note"]))
+        elif fm["note"]:
+            lines.append(Line("Server calls may be missing", "quiet", fm["note"]))
+        rpm = th.nvidia_rpm
+        nv_level: Level = "bad" if fm["nv_min"] >= rpm else "warn" if fm["nv_min"] >= rpm * 0.75 else "plain"
+        busy_txt = (
+            f" · NVIDIA said busy {fm['nv_busy_today']}x today and a backup model answered"
+            if fm["nv_busy_today"]
+            else ""
+        )
+        lines.append(
+            Line(
+                f"NVIDIA: {fm['nv_min']} / ~{rpm} this minute",
+                nv_level,
+                f"{fm['nv_today']} calls today{busy_txt}. NVIDIA does not publish per-model limits; "
+                f"~{rpm} a minute is the usual free cap.",
+            )
+        )
+        if fm["groq_left"] is not None:
+            lines.append(
+                Line(
+                    f"Groq: {int(fm['groq_left']):,} requests left today",
+                    "warn" if fm["groq_left"] < 100 else "plain",
+                    f"{int(fm['groq_tok'] or 0):,} tokens a minute left · {fm['groq_today']} calls today "
+                    "(from Groq's own rate-limit headers)",
+                )
+            )
+        else:
+            lines.append(
+                Line(f"Groq: {fm['groq_today']} calls today", "plain", "Requests left appear after the next Groq call.")
+            )
+        if fm["cb_left"] is not None:
+            lines.append(
+                Line(
+                    f"Cerebras: {int(fm['cb_left']):,} requests left today",
+                    "warn" if fm["cb_left"] < 100 else "plain",
+                    f"{int(fm['cb_tok'] or 0):,} tokens left today · {plural(fm['cb_today'], 'call')} today · "
+                    "5 a minute "
+                    "(from Cerebras's own rate-limit headers; it serves cheap-first)",
+                )
+            )
+        elif fm["cb_today"]:
+            lines.append(Line(f"Cerebras: {plural(fm['cb_today'], 'call')} today"))
+        if fm["gemini_today"]:
+            lines.append(
+                Line(
+                    f"Gemini: {plural(fm['gemini_today'], 'call')} today",
+                    "warn" if fm["gemini_busy"] else "plain",
+                    (
+                        f"{fm['gemini_busy']} refused (busy or over quota); NVIDIA answered instead · "
+                        if fm["gemini_busy"]
+                        else ""
+                    )
+                    + "Google publishes no free-tier number: see AI Studio > Rate limits",
+                )
+            )
+        co = (self.forge_info() or {}).get("cohere_month")
+        if isinstance(co, int):
+            cm = th.cohere_month
+            lines.append(
+                Line(
+                    f"Cohere: {co} / {cm:,} calls this month",
+                    "bad" if co >= cm * 0.9 else "warn" if co >= cm * 0.75 else "plain",
+                    "Trial key: rerank and embeddings for testing, not for production or commercial use",
+                )
+            )
+        if fm["cf_today"]:
+            lines.append(
+                Line(
+                    f"Cloudflare: {plural(fm['cf_today'], 'embedding call')} today",
+                    "plain",
+                    "Free 10,000 Neurons a day for the whole account, reset at 01:00 (00:00 UTC)",
+                )
+            )
+        if fm["refused"]:
+            recent = self.now - fm["refused_last"] < 1800
+            lines.append(
+                Line(
+                    f"Refused requests: {fm['refused']}",
+                    "warn" if recent else "quiet",
+                    "The proxy turned these away before any model ran (usually a wrong or missing key); "
+                    f"last {ago(self.now - fm['refused_last'])}. If you did not cause it, check who has the proxy key.",
+                )
+            )
+        lines.append(
+            Line(
+                f"Proxy today: {fm['tok_in'] + fm['tok_out']:,} tokens",
+                "quiet",
+                f"{fm['tok_in']:,} in · {fm['tok_out']:,} out"
+                + (f" · {fm['cache_hits']} answered from cache" if fm["cache_hits"] else "")
+                + (f" · {fm['other_fails']} other failed call(s)" if fm["other_fails"] else ""),
+            )
+        )
+        return lines
+
+    def opencode_usage_lines(self) -> list[Line]:
+        ou = self.get("opencode_usage")
+        if not ou.ok:
+            return [Line(f"OpenCode today: unknown ({ou.error})", "quiet")]
+        if not ou.data.get("installed"):
+            return []
+        cost = ou.data.get("cost")
+        tokens = ou.data["in"] + ou.data["out"]
+        models = " · ".join(
+            f"{m['id']} {plural(m['steps'], 'step')}" + (f" {money.usd_fine(m['cost'])}" if m["cost"] else "")
+            for m in ou.data["models"][:5]
+        )
+        return [
+            Line(
+                f"OpenCode today: {plural(ou.data['sessions'], 'session')} · {tokens:,} tokens"
+                + (f" · {money.usd_fine(cost)}" if isinstance(cost, Decimal) else ""),
+                "plain",
+                f"{plural(ou.data['prompts'], 'prompt')} · {ou.data['in']:,} in / {ou.data['out']:,} out · "
+                f"{ou.data['cache_read']:,} from cache" + (f" · {models}" if models else ""),
+            )
+        ]
+
+    def deepseek_lines(self) -> list[Line]:
+        ds = self.get("deepseek")
+        low = self.cfg.thresholds.deepseek_low_dec()
+        if not ds.ok:
+            return [Line("DeepSeek balance: unknown", "quiet", ds.error)]
+        bal, spent = ds.data["balance"], ds.data["spent"]
+        return [
+            Line(
+                f"DeepSeek: {money.usd(bal)} left",
+                "bad" if bal < low else "good",
+                f"{money.usd(spent)} spent today (from the balance change, exact). "
+                f"Paid per token; alerts under {money.usd(low)}.",
+                Action("url", "https://platform.deepseek.com/top_up", label="Top up"),
+            )
+        ]
+
+    def usage(self) -> Section:
+        lines = self.plan_lines()
+        lines += self.model_lines()
+        lines += self.opencode_usage_lines()
+        lines += self.deepseek_lines()
+        return Section("usage", "Usage", lines)
+
+    def harnesses(self, forge_up: bool, grace: bool) -> Section:
+        lines: list[Line] = []
+        ad = self.get("agent_deck")
+        deck_by_claude = {}
+        if ad.ok and ad.data.get("installed"):
+            deck_by_claude = {s["claude_session_id"]: s["id"] for s in ad.data["sessions"] if s["claude_session_id"]}
+
+        cs = self.get("claude_sessions")
+        if not cs.ok:
+            lines.append(Line(f"Claude Code: unknown ({cs.error})", "quiet"))
+        elif not cs.data.get("installed"):
+            lines.append(Line("Claude Code: not installed", "quiet"))
+        else:
+            ss = cs.data["sessions"]
+            busy = sum(s["status"] == "busy" for s in ss)
+            if not ss:
+                lines.append(Line("Claude Code: no sessions open", "quiet", action=Action("claude_app", label="Open")))
+            else:
+                lines.append(Line(f"Claude Code: {busy} busy · {len(ss) - busy} idle", "good" if busy else "plain"))
+            for s in ss[:6]:
+                where = "Claude app" if s["desktop"] else "terminal"
+                if s["desktop"]:
+                    act = Action("claude_app")
+                elif s["id"] in deck_by_claude:
+                    act = Action("agent_deck", deck_by_claude[s["id"]])
+                    where = "Agent Deck"
+                else:
+                    act = Action("terminal", cwd=s["cwd"])
+                lines.append(
+                    Line(
+                        f"  {s['name']} · {s['status']}",
+                        "good" if s["status"] == "busy" else "plain",
+                        f"{s['cwd'] or 'no folder'} · {where} · pid {s['pid']}",
+                        act,
+                    )
+                )
+
+        oc = self.get("opencode")
+        if not oc.ok:
+            lines.append(Line(f"OpenCode: unknown ({oc.error})", "quiet"))
+        elif not oc.data.get("installed"):
+            lines.append(Line("OpenCode: not installed", "quiet"))
+        elif not oc.data.get("running"):
+            lines.append(
+                Line(
+                    "OpenCode: service not running",
+                    "quiet",
+                    "Start it with: opencode service start",
+                    Action("opencode_app"),
+                )
+            )
+        else:
+            sess = oc.data.get("sessions")
+            if sess is None:
+                lines.append(
+                    Line("OpenCode: service running (sessions unknown)", "plain", oc.error, Action("opencode_app"))
+                )
+            else:
+                active = sum(s["active"] for s in sess)
+                lines.append(
+                    Line(
+                        f"OpenCode: service running · {active} active",
+                        "good" if active else "plain",
+                        f"Service at {oc.data.get('url', '')}",
+                        Action("opencode_app"),
+                    )
+                )
+                for s in sess[:4]:
+                    lines.append(
+                        Line(
+                            f"  {s['title']} · {'active' if s['active'] else 'last ' + ago(self.now - s['last'])}",
+                            "good" if s["active"] else "plain",
+                            f"{s['cwd'] or 'no folder'} · {s['model']}",
+                            Action("opencode_session", s["id"], cwd=s["cwd"]),
+                        )
+                    )
+
+        if not ad.ok:
+            lines.append(Line(f"Agent Deck: unknown ({ad.error})", "quiet"))
+        elif ad.data.get("installed"):
+            c = ad.data["counts"]
+            bits = [f"{c[k]} {k}" for k in ("running", "waiting", "idle", "error") if c.get(k)]
+            lvl: Level = "warn" if c.get("waiting") else "good" if c.get("running") else "plain"
+            lines.append(
+                Line(f"Agent Deck: {' · '.join(bits) or 'no sessions'}", lvl, action=Action("agent_deck", label="Open"))
+            )
+            for s in [s for s in ad.data["sessions"] if s["status"] in ("running", "waiting")][:4]:
+                lines.append(
+                    Line(
+                        f"  {s['title']} · {s['status']}",
+                        "warn" if s["status"] == "waiting" else "good",
+                        f"{s['cwd']} · {s['tool']}",
+                        Action("agent_deck", s["id"]),
+                    )
+                )
+
+        ctrl = Action("url", self.cfg.forge.ctrl_url, label="EG CTRL")
+        if forge_up:
+            lines.append(Line("EG-FORGE: reachable", "good", "Read-only health check over ssh every minute.", ctrl))
+        elif grace:
+            lines.append(Line("EG-FORGE: slow to answer, proxy serving", "warn", action=ctrl))
+        else:
+            f = self.get("forge")
+            lines.append(
+                Line(
+                    f"EG-FORGE: {f.error or 'unknown'}", "bad" if f.error != "not checked yet" else "quiet", action=ctrl
+                )
+            )
+        return Section("harnesses", "Harnesses", lines)
+
+    def forge(self, grace: bool) -> Section:
+        f = self.get("forge")
+        info = self.forge_info()
+        if grace:
+            lines = [
+                Line(
+                    "Health check slow; the AI proxy is answering",
+                    "warn",
+                    f"{f.error}. Usual right after a power cut while the server boots. Alerts if it lasts 3 checks.",
+                )
+            ]
+        elif info is None:
+            lines = [Line(f.error or "unknown", "bad" if f.error != "not checked yet" else "quiet")]
+        else:
+            backups_ok = info["backup"] == info["mirror"] == "success"
+            lines = [
+                Line(f"AI proxy: {info['proxy']} (restarts {info['restarts']})", ok_level(info["proxy"] == "healthy")),
+                Line(f"EG CTRL: {info['ctrl']}", ok_level(info["ctrl"] == "active")),
+                Line(
+                    "Backups: ok" if backups_ok else "Backups: failed",
+                    ok_level(backups_ok),
+                    f"Chronos backup {info['backup']} "
+                    f"(last good {(info['backup_at'] or 'unknown').replace('T', ' ')}) · "
+                    f"USB mirror {info['mirror']}",
+                ),
+                Line(
+                    f"{plural(info['running'], 'container')} running · disk {info['disk']}% · {info['ram_gb']} GB free"
+                ),
+            ]
+        return Section("forge", "EG-FORGE", lines)
+
+    def this_computer(self) -> Section:
+        t = self.get("tailscale")
+        if not t.ok:
+            line = Line(f"Tailscale: unknown ({t.error})", "quiet")
+        elif t.data["state"] == "on":
+            line = Line("Tailscale: on", "good", f"On ({t.data.get('address')}): EG-FORGE reachable from anywhere.")
+        elif t.data["state"] == "off":
+            line = Line("Tailscale: off", "warn", "Off: EG-FORGE and the free models only work on the home network.")
+        else:
+            line = Line("Tailscale: not installed", "quiet")
+        return Section("this_computer", "This computer", [line])
+
+    def update_action(self) -> Action | None:
+        u = self.get("update_check")
+        if u.ok and u.data.get("newer"):
+            return Action("update", str(u.data["latest"]), label="Install")
+        return None
+
+
+def _ram(info: dict[str, Any]) -> Decimal:
+    try:
+        return Decimal(str(info["ram_gb"]))
+    except (InvalidOperation, KeyError):
+        return Decimal("0")
+
+
+def _guard(key: str, title: str, fn: Callable[[], Section]) -> Section:
+    try:
+        return fn()
+    except Exception as e:  # a bug or bad data in one part must not take the rest down
+        return Section(key, title, [Line(f"{title}: unknown (could not be shown: {type(e).__name__})", "quiet")])
+
+
+def build(results: dict[str, SourceResult], state: State, cfg: Config, now: float | None = None) -> Status:
+    now = time.time() if now is None else now
+    b = Builder(results, state, cfg, now)
+    try:
+        forge_up, grace = b.find_problems()
+    except Exception as e:
+        forge_up, grace = False, False
+        b.problems.append(Problem(f"Status check failed: {type(e).__name__}", "Run: egbar --text"))
+    events = record_events(state, b.problems, now)
+    sec = cfg.sections
+    sections: list[Section] = []
+    if sec.proxies:
+        sections.append(_guard("proxies", "Proxies", b.proxies))
+    if sec.usage:
+        sections.append(_guard("usage", "Usage", b.usage))
+    if sec.harnesses:
+        sections.append(_guard("harnesses", "Harnesses", lambda: b.harnesses(forge_up, grace)))
+    if sec.forge:
+        sections.append(_guard("forge", "EG-FORGE", lambda: b.forge(grace)))
+    if sec.this_computer:
+        sections.append(_guard("this_computer", "This computer", b.this_computer))
+    update = b.update_action()
+
+    try:
+        nv = b.fm()["nv_today"]
+        title = f"NV {nv}"
+    except Exception:
+        title = "EG"
+    cp = b.get("claude_plan")
+    plan = cp.data.get("plan", {}) if cp.ok else {}
+    age = cp.data.get("age") if cp.ok else None
+    fresh = age is not None and age < STALE_PLAN_S
+    if fresh and "five_hour" in plan:
+        title = f"C {plan['five_hour']}% · {title}"
+    worst = max(plan.values()) if fresh and plan else 0
+    level: Level = "bad" if b.problems else pct_level(worst, cfg)
+    state.save()
+    f = cfg.forge
+    return Status(
+        ts=now,
+        title=title,
+        level=level,
+        problems=b.problems,
+        events=events if sec.events else [],
+        sections=sections,
+        forge_up=forge_up,
+        links=[
+            Link("Open EG CTRL", f.ctrl_url),
+            Link("Open Cockpit", f.cockpit_url),
+            Link("DeepSeek top-up", "https://platform.deepseek.com/top_up"),
+            Link("NVIDIA limits", "https://build.nvidia.com"),
+        ],
+        update=update,
+    )
