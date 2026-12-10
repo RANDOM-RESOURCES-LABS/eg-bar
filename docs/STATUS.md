@@ -1,5 +1,10 @@
 # EG Bar 2 status
 
+## HANDOFF 2026-12-10: GitHub repo created
+- Private repo `made-eg/eg-bar` created; `main` pushed (first commit `e5f8d2a`: docs, `pyproject.toml`, `uv.lock`,
+  `.gitignore`). Empty folders are not in git until they hold files. Still no source code: next is the build per plan
+  §4-§10 (see the block below).
+
 ## HANDOFF 2026-12-09 (later): plan APPROVED (all D1-D10), build started, stopped by the owner
 - Owner approved every recommendation in `docs/BUILD_PLAN.md` §12 (PySide6, private `made-eg/eg-bar`, GitHub
   releases, replace Mac EG Bar, keep read-only ssh check, unsigned, Linux built-but-untried, old panel layout).
