@@ -98,7 +98,7 @@ as "unknown" with its reason and never breaks the others (as the old script did)
 | Agent Deck | `agent-deck status --json`, `list --json` | 15 s | 8 s | running / waiting / idle / error counts; hidden if not installed |
 | DeepSeek | `GET https://api.deepseek.com/user/balance` with key from file; spend today = first balance after midnight − now (Decimal; a top-up restarts the count) | 15 min | 6 s | balance; **key missing**; can't reach; low under $0.50 |
 | Tailscale on this computer | Mac: 100.64/10 address on an interface; Windows/Linux: `tailscale status --json` if installed | 30 s | 5 s | on / off / not installed |
-| Update check | GitHub releases API for `made-eg/eg-bar` | 6 h | 10 s | up to date / update available / can't check |
+| Update check | GitHub releases API for `RANDOM-RESOURCES-LABS/eg-bar` | 6 h | 10 s | up to date / update available / can't check |
 
 Plus: refresh 5 s after a wake (detected the same way on every OS: the wall clock jumped more than 2× the tick)
 and on network change
@@ -187,7 +187,7 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Stack | **Python + PySide6 + PyInstaller** (§3). Runner-up: Tauri v2 if a ~10 MB app matters more than staying in Python. |
-| D2 | Repo name / visibility | **`made-eg/eg-bar`, private**, like the other EG repos. |
+| D2 | Repo name / visibility | **`RANDOM-RESOURCES-LABS/eg-bar`, private**, next to `eg-opencode` (owner, 2026-12-10; was `made-eg/eg-bar`). |
 | D3 | Distribution | **GitHub releases** + install scripts using `gh`, in-app updater with the token from Keychain / Credential Manager / `gh`. (A private repo needs a token to download; making the repo public would avoid that — no secrets are in it.) |
 | D4 | Replace the Mac EG Bar? | **Yes**: same LaunchAgent label; old app kept as `EG Bar.app.previous`; `EG-FORGE/mac/eg-bar` gets a README line pointing here (code left in place, nothing deleted). |
 | D5 | Per-model requests on the server | **Keep the read-only ssh probe** (works today, no server change). Windows then needs the `eg-forge` ssh key/config too; without it Windows shows route health only. Later option: a tiny read-only `/usage/today` endpoint on EG-FORGE (server change, your call). |

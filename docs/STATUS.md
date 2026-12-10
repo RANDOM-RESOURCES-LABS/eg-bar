@@ -1,7 +1,7 @@
 # EG Bar 2 status
 
 ## HANDOFF 2026-12-10: GitHub repo created
-- Private repo `made-eg/eg-bar` created; `main` pushed (first commit `e5f8d2a`: docs, `pyproject.toml`, `uv.lock`,
+- Private repo `RANDOM-RESOURCES-LABS/eg-bar` (next to `eg-opencode`; created as `made-eg/eg-bar`, then transferred); `main` pushed (first commit `e5f8d2a`: docs, `pyproject.toml`, `uv.lock`,
   `.gitignore`). Empty folders are not in git until they hold files. Still no source code: next is the build per plan
   §4-§10 (see the block below).
 
