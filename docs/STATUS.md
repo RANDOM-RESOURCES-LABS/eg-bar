@@ -1,7 +1,9 @@
 # EG Bar 2 status
 
-## HANDOFF 2026-12-11 (v2.0.4): what shows per item, setup, Found card, own harnesses, detachable panel; star back
-- **State:** v2.0.4 committed, pushed and tagged; installed on this Mac with `install.sh --local` (same code).
+## HANDOFF 2026-12-11 (v2.0.5): what shows per item, setup, Found card, own harnesses, detachable panel; star back
+- **State:** v2.0.5 committed, pushed and tagged; installed on this Mac with `install.sh --local` (same code).
+  v2.0.4 was tagged but never published: its Windows job failed one test (the fake `random` tool had no `.cmd` on
+  Windows; test-only, the app was fine). The tag `v2.0.4` stays, with no release.
 - **Built:** menu bar back to the SF Symbol sparkles when all is well (logo stays as app icon and Windows/Linux tray).
   Per-item show/hide (`items.py`, config v2 `[show]`, `setup_done`, `[[harnesses]]`), first-start setup window
   (`ui/setup.py`), Found card with Show / Not now (a week) / Don't show again + one notification per find,

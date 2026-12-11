@@ -154,10 +154,8 @@ def test_interpreter_flags_are_not_taken_for_the_script() -> None:
     assert "-m" not in clis.program_of("python3", ["python3", "-m", "http.server"])
 
 
-def test_own_harness_is_watched(ctx: Context, isolated, monkeypatch: pytest.MonkeyPatch) -> None:
-    tool = isolated / "bin" / "random"
-    tool.write_text("#!/bin/sh\n", encoding="utf-8")
-    tool.chmod(0o755)
+def test_own_harness_is_watched(ctx: Context, make_tool, monkeypatch: pytest.MonkeyPatch) -> None:
+    make_tool("random", "pass")  # random.cmd on Windows, an executable script elsewhere
     ctx.config.harnesses = [Harness("Random", "random")]
     monkeypatch.setattr(clis, "running_counts", lambda programs: dict.fromkeys(programs, 0) | {"random": 3})
     r = clis.check(ctx)
