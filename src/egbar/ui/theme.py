@@ -23,6 +23,10 @@ class Theme:
     problem_bg: str
     divider: str
     button_bg: str
+    card: str
+    track: str
+    good_bg: str
+    warn_bg: str
 
     def level(self, level: str) -> str:
         return {
@@ -36,7 +40,7 @@ class Theme:
 
 LIGHT = Theme(
     dark=False,
-    bg="#f6f6f6",
+    bg="#efeff2",
     text="#1d1d1f",
     secondary="#6e6e73",
     tertiary="#aeaeb2",
@@ -47,11 +51,15 @@ LIGHT = Theme(
     hover="rgba(0,0,0,0.06)",
     problem_bg="rgba(229,53,43,0.10)",
     divider="rgba(0,0,0,0.12)",
-    button_bg="rgba(0,0,0,0.05)",
+    button_bg="rgba(0,0,0,0.06)",
+    card="#ffffff",
+    track="rgba(0,0,0,0.08)",
+    good_bg="rgba(40,167,69,0.14)",
+    warn_bg="rgba(224,134,0,0.16)",
 )
 DARK = Theme(
     dark=True,
-    bg="#232325",
+    bg="#1c1c1e",
     text="#f5f5f7",
     secondary="#98989d",
     tertiary="#636366",
@@ -62,7 +70,11 @@ DARK = Theme(
     hover="rgba(255,255,255,0.08)",
     problem_bg="rgba(255,69,58,0.16)",
     divider="rgba(255,255,255,0.14)",
-    button_bg="rgba(255,255,255,0.08)",
+    button_bg="rgba(255,255,255,0.09)",
+    card="#2c2c2e",
+    track="rgba(255,255,255,0.12)",
+    good_bg="rgba(48,209,88,0.18)",
+    warn_bg="rgba(255,159,10,0.20)",
 )
 
 

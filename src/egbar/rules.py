@@ -338,7 +338,9 @@ class Builder:
                 )
             for r in routes:
                 state = f"up · {r['ms']} ms" if r["up"] else f"down ({r['error']})"
-                lines.append(Line(f"  {r['name'].capitalize()} {r['addr']}: {state}", "good" if r["up"] else "quiet"))
+                lines.append(
+                    Line(f"{r['name'].capitalize()} {r['addr']}: {state}", "good" if r["up"] else "quiet", sub=True)
+                )
         lm = self.get("local_models")
         if not lm.ok:
             lines.append(Line(f"Local models: unknown ({lm.error})", "quiet"))
@@ -398,24 +400,32 @@ class Builder:
             return [Line(f"Claude plan: unknown ({cp.error})", "quiet")]
         plan, age = cp.data["plan"], cp.data["age"]
         fresh = age is not None and age < STALE_PLAN_S
-        labels = {"five_hour": "5-hour", "seven_day": "Weekly"}
-        lines = [
-            Line(f"Claude {labels[k]}: {p}% used", pct_level(p, self.cfg) if fresh else "quiet")
-            for k, p in plan.items()
-        ]
-        if age is None:
-            lines.append(Line("Claude plan: no data yet", "quiet", "Written by the Claude Code status line."))
-        elif not fresh:
-            lines.append(
+        if age is None or not plan:
+            return [Line("Claude plan: no data yet", "quiet", "Written by the Claude Code status line.")]
+        bits = []
+        if "five_hour" in plan:
+            bits.append(f"5 h {plan['five_hour']}%")
+        if "seven_day" in plan:
+            bits.append(f"week {plan['seven_day']}%")
+        worst = max(plan.values())
+        if fresh:
+            return [
                 Line(
-                    f"Claude plan last seen {int(age // 3600)} h ago",
-                    "quiet",
-                    "Only Claude Code sessions update this; the Claude app does not report it.",
+                    f"Claude plan · {' · '.join(bits)}",
+                    pct_level(worst, self.cfg),
+                    f"Updated {ago(age)} by the Claude Code status line.",
+                    meter=min(100, plan.get("five_hour", worst)),
                 )
+            ]
+        days = int(age // 86400)
+        when = f"{days} d ago" if days else f"{int(age // 3600)} h ago"
+        return [
+            Line(
+                f"Claude plan · last seen {when}",
+                "quiet",
+                f"Then: {' · '.join(bits)}. Only Claude Code sessions update this; the Claude app does not report it.",
             )
-        else:
-            lines.append(Line(f"Claude plan updated {int(age // 60)} min ago", "quiet"))
-        return lines
+        ]
 
     def model_lines(self) -> list[Line]:
         fm = self.fm()
@@ -443,12 +453,15 @@ class Builder:
             if fm["nv_busy_today"]
             else ""
         )
+        if not fm["nv_today"]:
+            nv_level = "quiet"
         lines.append(
             Line(
                 f"NVIDIA: {fm['nv_min']} / ~{rpm} this minute",
                 nv_level,
                 f"{fm['nv_today']} calls today{busy_txt}. NVIDIA does not publish per-model limits; "
                 f"~{rpm} a minute is the usual free cap.",
+                meter=min(100, round(100 * fm["nv_min"] / rpm)) if fm["nv_min"] else None,
             )
         )
         if fm["groq_left"] is not None:
@@ -460,9 +473,13 @@ class Builder:
                     "(from Groq's own rate-limit headers)",
                 )
             )
-        else:
+        elif fm["groq_today"]:
             lines.append(
-                Line(f"Groq: {fm['groq_today']} calls today", "plain", "Requests left appear after the next Groq call.")
+                Line(
+                    f"Groq: {plural(fm['groq_today'], 'call')} today",
+                    "plain",
+                    "Requests left appear after the next call.",
+                )
             )
         if fm["cb_left"] is not None:
             lines.append(
@@ -517,6 +534,8 @@ class Builder:
                     f"last {ago(self.now - fm['refused_last'])}. If you did not cause it, check who has the proxy key.",
                 )
             )
+        if not (fm["tok_in"] or fm["tok_out"] or fm["cache_hits"]):
+            return lines
         lines.append(
             Line(
                 f"Proxy today: {fm['tok_in'] + fm['tok_out']:,} tokens",
@@ -536,6 +555,8 @@ class Builder:
             return []
         cost = ou.data.get("cost")
         tokens = ou.data["in"] + ou.data["out"]
+        if not ou.data["sessions"] and not tokens:
+            return [Line("OpenCode today: no sessions yet", "quiet")]
         models = " · ".join(
             f"{m['id']} {plural(m['steps'], 'step')}" + (f" {money.usd_fine(m['cost'])}" if m["cost"] else "")
             for m in ou.data["models"][:5]
@@ -543,7 +564,7 @@ class Builder:
         return [
             Line(
                 f"OpenCode today: {plural(ou.data['sessions'], 'session')} · {tokens:,} tokens"
-                + (f" · {money.usd_fine(cost)}" if isinstance(cost, Decimal) else ""),
+                + (f" · {money.usd_fine(cost)}" if isinstance(cost, Decimal) and cost else ""),
                 "plain",
                 f"{plural(ou.data['prompts'], 'prompt')} · {ou.data['in']:,} in / {ou.data['out']:,} out · "
                 f"{ou.data['cache_read']:,} from cache" + (f" · {models}" if models else ""),
@@ -603,10 +624,11 @@ class Builder:
                     act = Action("terminal", cwd=s["cwd"])
                 lines.append(
                     Line(
-                        f"  {s['name']} · {s['status']}",
+                        f"{s['name']} · {s['status']}",
                         "good" if s["status"] == "busy" else "plain",
                         f"{s['cwd'] or 'no folder'} · {where} · pid {s['pid']}",
                         act,
+                        sub=True,
                     )
                 )
 
@@ -643,10 +665,11 @@ class Builder:
                 for s in sess[:4]:
                     lines.append(
                         Line(
-                            f"  {s['title']} · {'active' if s['active'] else 'last ' + ago(self.now - s['last'])}",
+                            f"{s['title']} · {'active' if s['active'] else 'last ' + ago(self.now - s['last'])}",
                             "good" if s["active"] else "plain",
                             f"{s['cwd'] or 'no folder'} · {s['model']}",
                             Action("opencode_session", s["id"], cwd=s["cwd"]),
+                            sub=True,
                         )
                     )
 
@@ -662,10 +685,11 @@ class Builder:
             for s in [s for s in ad.data["sessions"] if s["status"] in ("running", "waiting")][:4]:
                 lines.append(
                     Line(
-                        f"  {s['title']} · {s['status']}",
+                        f"{s['title']} · {s['status']}",
                         "warn" if s["status"] == "waiting" else "good",
                         f"{s['cwd']} · {s['tool']}",
                         Action("agent_deck", s["id"]),
+                        sub=True,
                     )
                 )
 
@@ -676,11 +700,8 @@ class Builder:
             lines.append(Line("EG-FORGE: slow to answer, proxy serving", "warn", action=ctrl))
         else:
             f = self.get("forge")
-            lines.append(
-                Line(
-                    f"EG-FORGE: {f.error or 'unknown'}", "bad" if f.error != "not checked yet" else "quiet", action=ctrl
-                )
-            )
+            reason = (f.error or "unknown").removeprefix("EG-FORGE ")
+            lines.append(Line(f"EG-FORGE: {reason}", "bad" if f.error != "not checked yet" else "quiet", action=ctrl))
         return Section("harnesses", "Harnesses", lines)
 
     def forge(self, grace: bool) -> Section:
@@ -695,7 +716,9 @@ class Builder:
                 )
             ]
         elif info is None:
-            lines = [Line(f.error or "unknown", "bad" if f.error != "not checked yet" else "quiet")]
+            reason = (f.error or "unknown").removeprefix("EG-FORGE ")
+            checked = f.error != "not checked yet"
+            lines = [Line(f"No health data: {reason}" if checked else "Not checked yet", "bad" if checked else "quiet")]
         else:
             backups_ok = info["backup"] == info["mirror"] == "success"
             lines = [

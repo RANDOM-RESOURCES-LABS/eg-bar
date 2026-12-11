@@ -44,7 +44,15 @@ if [ "$(uname -s)" = "Darwin" ]; then
   launchctl bootout "gui/$(id -u)/com.eg.egbar" 2>/dev/null || true
   pkill -x EGBar 2>/dev/null || true
   mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
-  if [ -d "$APP" ]; then rm -rf "$APP.previous"; mv "$APP" "$APP.previous"; fi
+  if [ -d "$APP" ]; then
+    OLDV="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || echo 0)"
+    case "$OLDV" in
+      2.*) # an earlier EG Bar 2: keep it as the one previous copy
+        rm -rf "$APP.previous"; mv "$APP" "$APP.previous" ;;
+      *) # the Swift EG Bar: kept once as "EG Bar 1.app", never overwritten
+        if [ -d "$HOME/Applications/EG Bar 1.app" ]; then mv "$APP" "$WORK/old-swift.app"; else mv "$APP" "$HOME/Applications/EG Bar 1.app"; fi ;;
+    esac
+  fi
   mv "$NEW/EG Bar.app" "$APP"
   cat > "$AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -58,7 +66,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
 </dict></plist>
 PLIST
   launchctl bootstrap "gui/$(id -u)" "$AGENT"
-  echo "EG Bar installed in $APP and running (old copy kept as EG Bar.app.previous)."
+  echo "EG Bar installed in $APP and running (the copy before it is kept as EG Bar.app.previous)."
 else
   DEST="$HOME/.local/share/egbar"
   NEW="$WORK/new"

@@ -26,6 +26,8 @@ class Line:
     level: Level = "plain"
     detail: str = ""
     action: Action | None = None
+    sub: bool = False  # drawn indented under the line above (a route, a session)
+    meter: int | None = None  # 0-100: a thin bar under the text (plan use, NVIDIA per minute)
 
 
 @dataclass(frozen=True)

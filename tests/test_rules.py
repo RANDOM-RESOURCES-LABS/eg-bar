@@ -233,3 +233,37 @@ def test_update_available(state: State) -> None:
 def test_now_is_used_for_age(state: State) -> None:
     s = rules.build(healthy_results(), state, Config(), now=time.time())
     assert s.ts > 0
+
+
+def test_plan_is_one_line_with_a_meter_and_quiet_when_stale(state: State) -> None:
+    r = healthy_results()
+    r["claude_plan"] = ok("claude_plan", plan={"five_hour": 72, "seven_day": 41}, age=60.0)
+    usage = next(x for x in build(r, state).sections if x.key == "usage")
+    plan = usage.lines[0]
+    assert plan.text == "Claude plan · 5 h 72% · week 41%" and plan.meter == 72 and plan.level == "warn"
+    r["claude_plan"] = ok("claude_plan", plan={"five_hour": 72}, age=3 * 86400.0)
+    plan = next(x for x in build(r, state).sections if x.key == "usage").lines[0]
+    assert plan.text == "Claude plan · last seen 3 d ago" and plan.level == "quiet" and plan.meter is None
+
+
+def test_idle_counters_are_left_out(state: State) -> None:
+    usage = next(x for x in build(healthy_results(), state).sections if x.key == "usage")
+    text = [ln.text for ln in usage.lines]
+    assert not any(t.startswith(("Groq:", "Proxy today:")) for t in text)
+    assert "No free-model calls yet today" in text  # positive control: the quiet summary is there
+
+
+def test_forge_reason_is_not_repeated(state: State) -> None:
+    r = healthy_results()
+    r["forge"] = SourceResult.fail("forge", "EG-FORGE is off or unreachable", rows=[])
+    r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)  # no grace: nothing is serving
+    s = build(r, state)
+    harn = next(x for x in s.sections if x.key == "harnesses")
+    assert harn.lines[-1].text == "EG-FORGE: is off or unreachable"
+    forge = next(x for x in s.sections if x.key == "forge")
+    assert forge.lines[0].text == "No health data: is off or unreachable"
+
+
+def test_sub_lines_are_marked(state: State) -> None:
+    proxies = next(x for x in build(healthy_results(), state).sections if x.key == "proxies")
+    assert [ln.sub for ln in proxies.lines[:2]] == [False, True]

@@ -21,11 +21,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from egbar.model import Action, Status
+from egbar.model import Action, Line, Status
 from egbar.ui import theme as themes
 from egbar.ui.rows import LineRow
 
 WIDTH = 380
+_HEAD = "color:{}; font-size:10px; font-weight:600; letter-spacing:0.6px; padding-left:4px;"
+
+
+def _is_command(fix: str) -> bool:
+    """A fix that is a shell command gets a Copy box; plain advice is shown as text."""
+    return fix.startswith(("ssh ", "sudo ", "docker ", "opencode ", "egbar ", "Run: "))
 
 
 def _divider(t: themes.Theme) -> QFrame:
@@ -96,43 +102,63 @@ class Panel(QWidget):
     def rebuild(self) -> None:
         t = self.theme()
         self.setStyleSheet(
-            f"#panel {{ background:{t.bg}; border:1px solid {t.divider}; border-radius:10px; }}"
+            f"#panel {{ background:{t.bg}; border:1px solid {t.divider}; border-radius:12px; }}"
             f"QScrollArea, QScrollArea > QWidget > QWidget {{ background:{t.bg}; }}"
-            f"QLabel {{ color:{t.text}; }}"
+            f"QLabel {{ color:{t.text}; font-size:13px; }}"
             f"QPushButton {{ color:{t.text}; background:{t.button_bg}; border:none; "
-            "border-radius:5px; padding:3px 9px; }"
+            "border-radius:7px; padding:5px 12px; font-size:12px; }"
             f"QPushButton:hover {{ background:{t.hover}; }}"
-            f"QPushButton#link {{ color:{t.best}; background:transparent; padding:0 2px; }}"
+            f"QPushButton:disabled {{ color:{t.tertiary}; }}"
+            f"QPushButton#link {{ color:{t.best}; background:transparent; padding:0 4px; font-size:12px; }}"
             f"QPushButton#link:hover {{ text-decoration:underline; }}"
-            f"QPushButton#plain {{ background:transparent; padding:2px 4px; }}"
-            f"QMenu {{ background:{t.bg}; color:{t.text}; }}"
+            f"QPushButton#chev {{ color:{t.tertiary}; background:transparent; padding:0 4px; font-size:17px; }}"
+            f"QPushButton#chev:hover {{ color:{t.best}; }}"
+            f"QPushButton#plain {{ color:{t.secondary}; background:transparent; padding:3px 6px; }}"
+            f"QPushButton#plain:hover {{ color:{t.text}; }}"
+            f"QPushButton#accent {{ color:white; background:{t.best}; }}"
+            f"QPushButton::menu-indicator {{ width:0; }}"
+            f"QMenu {{ background:{t.card}; color:{t.text}; border:1px solid {t.divider}; padding:4px; }}"
+            f"QMenu::item {{ padding:5px 14px; border-radius:5px; }}"
+            f"QMenu::item:selected {{ background:{t.best}; color:white; }}"
+            f"#card {{ background:{t.card}; border-radius:10px; }}"
+            f"#needs {{ background:{t.problem_bg}; border-radius:10px; }}"
+            f"#cmd {{ background:{t.button_bg}; border-radius:6px; }}"
+            f"#pill_bad {{ background:{t.problem_bg}; border-radius:11px; }}"
+            f"#pill_warn {{ background:{t.warn_bg}; border-radius:11px; }}"
+            f"#pill_good {{ background:{t.good_bg}; border-radius:11px; }}"
+            f"#pill_idle {{ background:{t.button_bg}; border-radius:10px; }}"
         )
         content = QWidget()
         content.setObjectName("content")
         v = QVBoxLayout(content)
-        v.setContentsMargins(14, 12, 14, 12)
-        v.setSpacing(10)
+        v.setContentsMargins(12, 12, 12, 14)
+        v.setSpacing(6)
         self._header(v, t)
         s = self.status
         if self.error:
-            v.addWidget(_label(self.error, f"color:{t.bad};", wrap=True))
+            v.addWidget(_label(self.error, f"color:{t.bad}; font-size:12px;", wrap=True))
         if self.stale and s is not None:
             when = time.strftime("%H:%M", time.localtime(s.ts))
-            v.addWidget(_label(f"Last good check {when}; showing older data", f"color:{t.warn}; font-size:11px;"))
+            v.addWidget(_label(f"Last good check {when}; showing older data", f"color:{t.warn}; font-size:12px;"))
         if s is None:
             if not self.error:
                 v.addWidget(_label("Checking…", f"color:{t.secondary};"))
         else:
             if s.problems:
+                v.addSpacing(2)
                 v.addWidget(self._needs_you(s, t))
             for sec in s.sections:
-                v.addWidget(self._section(sec.title, sec.lines, t))
+                v.addSpacing(4)
+                v.addWidget(_label(sec.title.upper(), _HEAD.format(t.secondary)))
+                v.addWidget(self._card(sec.lines, t))
             if s.events:
+                v.addSpacing(2)
                 v.addWidget(self._events(s, t))
-            v.addWidget(_divider(t))
-            v.addLayout(self._quick(s, t))
             if s.update is not None:
                 v.addWidget(self._update_row(s.update, t))
+            v.addSpacing(4)
+            v.addLayout(self._quick(s, t))
+        v.addSpacing(2)
         v.addWidget(_divider(t))
         v.addLayout(self._footer(t))
         v.addStretch(1)
@@ -147,73 +173,110 @@ class Panel(QWidget):
     def _fit(self) -> None:
         assert self.content is not None
         self.content.adjustSize()
-        want = self.content.sizeHint().height() + 2
+        want = self.content.sizeHint().height() + 8  # wrapped labels report a little short
         if self.popup:
             screen = self.screen() or QGuiApplication.primaryScreen()
             limit = screen.availableGeometry().height() - 40 if screen else 800
             want = min(want, limit)
         self.setFixedHeight(want)
 
+    def _pill(self, t: themes.Theme) -> QFrame:
+        s = self.status
+        if self.busy or s is None:
+            text, fg, bg = "Checking…", t.secondary, t.button_bg
+        elif s.problems:
+            n = len(s.problems)
+            text, fg, bg = f"{n} need{'s' if n == 1 else ''} you", t.bad, t.problem_bg
+        elif self.stale:
+            text, fg, bg = "Older data", t.warn, t.warn_bg
+        elif s.level == "warn":
+            text, fg, bg = "Watch", t.warn, t.warn_bg
+        else:
+            text, fg, bg = "All good", t.good, t.good_bg
+        pill = QFrame()
+        kind = {t.problem_bg: "bad", t.warn_bg: "warn", t.good_bg: "good"}.get(bg, "idle")
+        pill.setObjectName(f"pill_{kind}")  # styled from the panel sheet: a widget's own sheet drops the rounding
+        lay = QHBoxLayout(pill)
+        lay.setContentsMargins(10, 0, 10, 0)
+        pill.setFixedHeight(22)  # a radius above half the height is ignored, so fix the height
+        lay.addWidget(_label(text, f"color:{fg}; background:transparent; font-size:11px; font-weight:600;"))
+        return pill
+
     def _header(self, v: QVBoxLayout, t: themes.Theme) -> None:
         h = QHBoxLayout()
-        title = _label("EG Bar", "font-weight:600; font-size:14px;")
-        h.addWidget(title)
+        h.setSpacing(8)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        col.addWidget(_label("EG BAR", _HEAD.format(t.secondary).replace("padding-left:4px;", "")))
+        title = self.status.title if self.status else "EG"
+        col.addWidget(_label(title, "font-size:19px; font-weight:600;"))
+        h.addLayout(col)
         h.addStretch(1)
-        if self.busy:
-            h.addWidget(_label("Checking…", f"color:{t.secondary}; font-size:11px;"))
+        h.addWidget(self._pill(t), 0, Qt.AlignmentFlag.AlignVCenter)
         b = QPushButton("Refresh")
-        b.setObjectName("plain")
         b.setEnabled(not self.busy)
         b.clicked.connect(self.refresh_requested.emit)
-        h.addWidget(b)
+        h.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
         v.addLayout(h)
 
     def _needs_you(self, s: Status, t: themes.Theme) -> QWidget:
         box = QFrame()
         box.setObjectName("needs")
-        box.setStyleSheet(f"#needs {{ background:{t.problem_bg}; border-radius:8px; }}")
         v = QVBoxLayout(box)
-        v.setContentsMargins(8, 8, 8, 8)
-        v.setSpacing(4)
-        v.addWidget(_label("Needs you", f"color:{t.bad}; font-weight:600;"))
+        v.setContentsMargins(12, 10, 12, 10)
+        v.setSpacing(6)
+        v.addWidget(_label("NEEDS YOU", _HEAD.format(t.bad).replace("padding-left:4px;", "")))
         for p in s.problems:
-            v.addWidget(_label(p.text, "", wrap=True))
-            if p.fix:
+            v.addWidget(_label(p.text, "font-weight:600;", wrap=True))
+            if not p.fix:
+                continue
+            if p.fix.startswith("http"):
                 row = QHBoxLayout()
+                row.addWidget(_label(p.fix.split("//", 1)[-1], f"color:{t.secondary}; font-size:11px;"), 1)
+                btn = QPushButton("Open")
+                btn.setObjectName("link")
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.clicked.connect(lambda _=False, u=p.fix: self.action_requested.emit(Action("url", u)))
+                row.addWidget(btn)
+                v.addLayout(row)
+            elif _is_command(p.fix):
+                cmd = QFrame()
+                cmd.setObjectName("cmd")
+                row = QHBoxLayout(cmd)
+                row.setContentsMargins(8, 5, 4, 5)
                 fix = _label(
                     p.fix, f"color:{t.secondary}; font-family:Menlo,Consolas,monospace; font-size:11px;", wrap=True
                 )
                 fix.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 row.addWidget(fix, 1)
-                btn = QPushButton("Open" if p.fix.startswith("http") else "Copy")
+                btn = QPushButton("Copy")
                 btn.setObjectName("link")
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                if p.fix.startswith("http"):
-                    btn.clicked.connect(lambda _=False, u=p.fix: self.action_requested.emit(Action("url", u)))
-                else:
-                    btn.clicked.connect(lambda _=False, f=p.fix: self.copy_requested.emit(f))
+                btn.clicked.connect(lambda _=False, f=p.fix: self.copy_requested.emit(f))
                 row.addWidget(btn, 0, Qt.AlignmentFlag.AlignTop)
-                v.addLayout(row)
+                v.addWidget(cmd)
+            else:
+                v.addWidget(_label(p.fix, f"color:{t.secondary}; font-size:12px;", wrap=True))
         if not s.forge_up:
-            w = QPushButton("Wake EG-FORGE (Wake-on-LAN)")
-            w.setObjectName("link")
+            w = QPushButton("Wake EG-FORGE")
+            w.setObjectName("accent")
             w.setCursor(Qt.CursorShape.PointingHandCursor)
             w.clicked.connect(self.wake_requested.emit)
             v.addWidget(w, 0, Qt.AlignmentFlag.AlignLeft)
         return box
 
-    def _section(self, title: str, lines: list, t: themes.Theme) -> QWidget:  # type: ignore[type-arg]
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(1)
-        v.addWidget(_label(title, "font-weight:600;"))
+    def _card(self, lines: list[Line], t: themes.Theme) -> QWidget:
+        card = QFrame()
+        card.setObjectName("card")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(4, 5, 4, 5)
+        v.setSpacing(0)
         for line in lines:
             row = LineRow(line, t, opened=line.text in self.opened)
             row.toggled.connect(self._row_toggled)
             row.action.connect(self.action_requested.emit)
             v.addWidget(row)
-        return w
+        return card
 
     def _row_toggled(self, key: str, is_open: bool) -> None:
         if is_open:
@@ -226,8 +289,8 @@ class Panel(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(2)
-        btn = QPushButton(f"{'▾' if self.events_open else '▸'} Recent events ({len(s.events)})")
+        v.setSpacing(3)
+        btn = QPushButton(f"{'▾' if self.events_open else '▸'}  Recent events ({len(s.events)})")
         btn.setObjectName("plain")
         btn.setStyleSheet("text-align:left;")
         btn.clicked.connect(self._toggle_events)
@@ -236,8 +299,8 @@ class Panel(QWidget):
             for e in s.events[:10]:
                 when = time.strftime("%d %b %H:%M", time.localtime(e.t))
                 colour = t.good if e.kind == "cleared" else t.bad
-                text = f"{when}  {'Fixed: ' if e.kind == 'cleared' else ''}{e.text}"
-                v.addWidget(_label(text, f"color:{colour}; font-size:11px;", wrap=True))
+                text = f"{when}   {'Fixed: ' if e.kind == 'cleared' else ''}{e.text}"
+                v.addWidget(_label(text, f"color:{colour}; font-size:11px; padding-left:8px;", wrap=True))
         return w
 
     def _toggle_events(self) -> None:
@@ -246,18 +309,15 @@ class Panel(QWidget):
 
     def _quick(self, s: Status, t: themes.Theme) -> QHBoxLayout:
         h = QHBoxLayout()
+        h.setSpacing(6)
         oc = QPushButton("OpenCode")
         oc.clicked.connect(lambda: self.action_requested.emit(Action("opencode_app")))
         cl = QPushButton("Claude")
         cl.clicked.connect(lambda: self.action_requested.emit(Action("claude_app")))
         h.addWidget(oc)
         h.addWidget(cl)
-        if not s.forge_up:
-            wk = QPushButton("Wake EG-FORGE")
-            wk.clicked.connect(self.wake_requested.emit)
-            h.addWidget(wk)
         h.addStretch(1)
-        links = QPushButton("Links")
+        links = QPushButton("Links ▾")
         menu = QMenu(links)
         for link in s.links:
             act = QAction(link.label, menu)
@@ -268,12 +328,14 @@ class Panel(QWidget):
         return h
 
     def _update_row(self, update: Action, t: themes.Theme) -> QWidget:
-        w = QWidget()
+        w = QFrame()
+        w.setObjectName("card")
         h = QHBoxLayout(w)
-        h.setContentsMargins(0, 0, 0, 0)
+        h.setContentsMargins(12, 8, 8, 8)
         h.addWidget(_label(f"Update available: {update.target}", f"color:{t.best}; font-weight:600;"))
         h.addStretch(1)
         b = QPushButton("Install")
+        b.setObjectName("accent")
         b.clicked.connect(lambda: self.action_requested.emit(update))
         h.addWidget(b)
         return w

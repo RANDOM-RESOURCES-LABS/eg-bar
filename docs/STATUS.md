@@ -1,5 +1,16 @@
 # EG Bar 2 status
 
+## HANDOFF 2026-12-11 (UI pass): v2.0.1
+- Panel redesigned after looking at it light and dark: header with the menu bar figures and a status pill
+  (needs you / watch / all good / older data), Needs-you card (bold problem, advice as text, commands in a Copy box,
+  Wake EG-FORGE button), each section a rounded card under a small caps title, sub-lines (routes, sessions) indented,
+  Claude plan on one line with a meter (NVIDIA per minute too), idle counters (Groq 0, Proxy 0 tokens, OpenCode 0)
+  left out, EG-FORGE reason no longer repeated, quiet "›" open buttons, chevrons only on hover.
+- 83 tests pass, gates clean. v2.0.1 built and installed on this Mac (`install.sh --local`).
+- **Mistake:** the 2.0.1 install moved the 2.0.0 copy into `EG Bar.app.previous`, which deleted the Swift EG Bar that
+  was kept there. Its source is untouched in `EG-FORGE/mac/eg-bar` (rebuild with its `build.sh` to go back).
+  `install.sh` now keeps a Swift copy once as `EG Bar 1.app` and only rotates EG Bar 2 copies.
+
 ## HANDOFF 2026-12-11 (later): v2.0.0 released
 - Release https://github.com/RANDOM-RESOURCES-LABS/eg-bar/releases/tag/v2.0.0 : Mac zip 38 MB, Windows installer
   34 MB, Linux tar.gz 80 MB, SHA256SUMS. CI green on all three OSes; each build passed its smoke run (`--once`, `--snapshot`).
