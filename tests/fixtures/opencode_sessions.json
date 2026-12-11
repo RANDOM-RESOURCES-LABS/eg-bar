@@ -1,0 +1,4 @@
+{"data":[{"id":"ses_active1","title":"Active work","location":{"directory":"/tmp/a"},"model":{"id":"nvidia-coder"},"time":{"created":1,"busy":2,"idle":3}},
+ {"id":"ses_today","title":"Earlier today","location":{"directory":"/tmp/b"},"model":{"id":"cheap-first"},"time":{"created":1,"busy":NOWMS,"idle":NOWMS}},
+ {"id":"ses_old","title":"Last week","location":{"directory":"/tmp/c"},"model":{"id":"x"},"time":{"created":1,"busy":1000,"idle":1000}},
+ "not a session"]}

@@ -104,6 +104,8 @@ def check(ctx: Context) -> SourceResult:
             reason = f"ssh to {host} is not set up on this computer"
         elif "permission denied" in err:
             reason = f"ssh key for {host} was refused"
+        elif "timed out" in err:
+            reason = "EG-FORGE did not answer ssh in time (busy or off)"
         else:
             reason = "EG-FORGE is off or unreachable"
         return SourceResult.fail("forge", reason, rows=rows, rows_at=at)

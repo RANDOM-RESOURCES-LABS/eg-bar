@@ -1,0 +1,141 @@
+"""Shared test setup: every test runs with its own app folder, its own fake home and fake command-line tools, so
+nothing touches the real ~/.claude, ~/.litellm, Keychain, EG-FORGE or the network."""
+
+from __future__ import annotations
+
+import os
+import stat
+import sys
+import textwrap
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from egbar import procs
+from egbar.config import Config
+from egbar.model import SourceResult
+from egbar.sources import Context
+from egbar.state import State
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = tmp_path / "home"
+    home.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("EGBAR_HOME", str(tmp_path / "app"))
+    monkeypatch.setenv("EGBAR_USER_HOME", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setattr(procs, "_extra_dirs", lambda: [])  # never find the real opencode / agent-deck / ssh
+    return tmp_path
+
+
+@pytest.fixture
+def home(isolated: Path) -> Path:
+    return isolated / "home"
+
+
+ToolMaker = Callable[[str, str], Path]
+
+
+@pytest.fixture
+def make_tool(isolated: Path) -> ToolMaker:
+    """make_tool("opencode", python_body) puts a fake tool on PATH. The body sees `args` (list of argv[1:])."""
+
+    def make(name: str, body: str) -> Path:
+        bin_dir = isolated / "bin"
+        script = bin_dir / f"{name}_impl.py"
+        script.write_text("import sys, json, time, os\nargs = sys.argv[1:]\n" + textwrap.dedent(body), encoding="utf-8")
+        if sys.platform == "win32":
+            tool = bin_dir / f"{name}.cmd"
+            tool.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        else:
+            tool = bin_dir / name
+            tool.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+            tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+        return tool
+
+    return make
+
+
+@pytest.fixture
+def cfg() -> Config:
+    return Config()
+
+
+@pytest.fixture
+def state(isolated: Path) -> State:
+    return State()
+
+
+@pytest.fixture
+def ctx(cfg: Config, state: State) -> Context:
+    return Context(cfg, state)
+
+
+def ok(name: str, **data: object) -> SourceResult:
+    return SourceResult(name, ok=True, data=dict(data), checked_at=time.time())
+
+
+def forge_info(**over: object) -> dict[str, object]:
+    info: dict[str, object] = {
+        "proxy": "healthy",
+        "restarts": 0,
+        "ctrl": "active",
+        "backup": "success",
+        "backup_at": "2026-12-10T03:07",
+        "mirror": "success",
+        "disk": 22,
+        "ram_gb": "5.0",
+        "running": 12,
+        "cohere_month": 2,
+    }
+    info.update(over)
+    return info
+
+
+def healthy_results(now: float | None = None) -> dict[str, SourceResult]:
+    """Every source answering normally: the positive control for the rules tests."""
+    now = time.time() if now is None else now
+    route = {"up": True, "ms": 12, "error": ""}
+    return {
+        "proxy_routes": ok(
+            "proxy_routes",
+            routes=[{"name": "tunnel", "addr": "127.0.0.1:14000", **route}],
+            using="tunnel",
+        ),
+        "local_models": ok(
+            "local_models", routes=[{"name": "tunnel", "addr": "127.0.0.1:18080", **route}], using="tunnel"
+        ),
+        "forge": ok("forge", info=forge_info(), rows=[], rows_at=None),
+        "usage_log": ok("usage_log", rows=[], present=True),
+        "claude_plan": ok("claude_plan", plan={"five_hour": 30, "seven_day": 50}, age=120.0),
+        "claude_sessions": ok("claude_sessions", sessions=[], installed=True),
+        "opencode": ok("opencode", installed=True, running=True, url="http://127.0.0.1:1", sessions=[]),
+        "opencode_usage": ok("opencode_usage", installed=False),
+        "agent_deck": ok("agent_deck", installed=False),
+        "deepseek": ok(
+            "deepseek", balance=__import__("decimal").Decimal("4.53"), spent=__import__("decimal").Decimal("0")
+        ),
+        "tailscale": ok("tailscale", state="on", address="100.101.1.2"),
+        "update_check": ok("update_check", latest=None, newer=False, current="2.0.0"),
+    }
+
+
+def all_text(status: object) -> str:
+    """Everything a status would show or print, for 'never contains' checks."""
+    import json
+
+    from egbar.cli import _default
+
+    return json.dumps(status.to_json(), default=_default)  # type: ignore[attr-defined]
+
+
+__all__ = ["FIXTURES", "all_text", "forge_info", "healthy_results", "ok", "os"]

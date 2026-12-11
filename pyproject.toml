@@ -50,3 +50,4 @@ venv = ".venv"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 qt_api = "pyside6"
+pythonpath = ["."]

@@ -1,0 +1,4 @@
+[{"id":"bad2ea8a-1795889389","title":"bakers slices","path":"/tmp/bakers","tool":"claude","status":"error","claude_session_id":"d8bb","last_activity_at":"2026-11-30T06:33:26Z","archived":false},
+ {"id":"c49dfcc1-1795942094","title":"gray wallet","path":"/tmp/gray","tool":"claude","status":"running","claude_session_id":"1a5b","last_activity_at":"2026-12-10T10:25:58Z","archived":false},
+ {"id":"a32ee192-1795979081","title":"old one","path":"/tmp/old","tool":"claude","status":"waiting","claude_session_id":"","last_activity_at":"2026-12-09T10:25:58Z","archived":false},
+ {"id":"zz-archived","title":"archived","path":"/tmp/x","tool":"claude","status":"running","archived":true}]

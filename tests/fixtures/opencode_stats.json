@@ -1,0 +1,5 @@
+{"range":{"from":1796857200000,"to":1796932250278},"sessions":3,"subagents":0,"prompts":3,"steps":20,
+ "tokens":{"input":72420,"output":2411,"reasoning":1740,"cache":{"read":459136,"write":0}},"cost":0.0115783,
+ "models":[{"model":{"id":"deepseek-v4.1-flash-free","providerID":"opencode","variant":"high"},"steps":18,"tokens":{"input":36730,"output":2399,"reasoning":1727,"cache":{"read":459136,"write":0}},"cost":0},
+           {"model":{"id":"gemini-flash","providerID":"eg-cloud","variant":"default"},"steps":1,"tokens":{"input":18674,"output":1,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0.0056047},
+           {"model":{"id":"cheap-first","providerID":"eg-cloud","variant":"default"},"steps":1,"tokens":{"input":17016,"output":11,"reasoning":13,"cache":{"read":0,"write":0}},"cost":0.0059736}]}
