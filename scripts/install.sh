@@ -3,8 +3,9 @@
 #   scripts/install.sh              latest release
 #   scripts/install.sh v2.0.0       a given release
 #   scripts/install.sh --local      the build in dist/ (after: uv run pyinstaller packaging/egbar.spec)
-# macOS: replaces ~/Applications/EG Bar.app (old copy kept as "EG Bar.app.previous") and the LaunchAgent
-# com.eg.egbar, so it also replaces the old Swift EG Bar. Starts at login, restarts after a crash, stays quit on Quit.
+# macOS: replaces ~/Applications/EG Bar.app (any older EG Bar, the Swift one too) and the LaunchAgent com.eg.egbar.
+# Only one EG Bar stays on the computer: the old copy is kept only until the new one is in place, and --local moves
+# the build out of dist/. Starts at login, restarts after a crash, stays quit on Quit. To go back: install.sh vX.Y.Z.
 set -eu
 REPO="RANDOM-RESOURCES-LABS/eg-bar"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,7 +35,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
   NEW="$WORK/new"
   mkdir -p "$NEW"
   if [ "$SRC" = "local" ]; then
-    ditto "$HERE/dist/EG Bar.app" "$NEW/EG Bar.app"
+    mv "$HERE/dist/EG Bar.app" "$NEW/EG Bar.app"  # moved, not copied: no second EG Bar left in dist/
   else
     ditto -x -k "$SRC" "$NEW"
   fi
@@ -44,16 +45,12 @@ if [ "$(uname -s)" = "Darwin" ]; then
   launchctl bootout "gui/$(id -u)/com.eg.egbar" 2>/dev/null || true
   pkill -x EGBar 2>/dev/null || true
   mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
-  if [ -d "$APP" ]; then
-    OLDV="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || echo 0)"
-    case "$OLDV" in
-      2.*) # an earlier EG Bar 2: keep it as the one previous copy
-        rm -rf "$APP.previous"; mv "$APP" "$APP.previous" ;;
-      *) # the Swift EG Bar: kept once as "EG Bar 1.app", never overwritten
-        if [ -d "$HOME/Applications/EG Bar 1.app" ]; then mv "$APP" "$WORK/old-swift.app"; else mv "$APP" "$HOME/Applications/EG Bar 1.app"; fi ;;
-    esac
+  [ -d "$APP" ] && mv "$APP" "$WORK/old.app"  # removed with $WORK once the new copy is in place
+  if ! mv "$NEW/EG Bar.app" "$APP"; then
+    [ -d "$WORK/old.app" ] && mv "$WORK/old.app" "$APP"
+    echo "The new EG Bar could not be put in place; the old one is back." >&2; exit 1
   fi
-  mv "$NEW/EG Bar.app" "$APP"
+  rm -rf "$APP.previous" "$HOME/Applications/EG Bar 1.app"  # copies older installers kept
   cat > "$AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -66,17 +63,21 @@ if [ "$(uname -s)" = "Darwin" ]; then
 </dict></plist>
 PLIST
   launchctl bootstrap "gui/$(id -u)" "$AGENT"
-  echo "EG Bar installed in $APP and running (the copy before it is kept as EG Bar.app.previous)."
+  echo "EG Bar installed in $APP and running (the only copy on this computer)."
 else
   DEST="$HOME/.local/share/egbar"
   NEW="$WORK/new"
   mkdir -p "$NEW"
-  if [ "$SRC" = "local" ]; then cp -R "$HERE/dist/egbar" "$NEW/egbar"; else tar -xzf "$SRC" -C "$NEW"; fi
+  if [ "$SRC" = "local" ]; then mv "$HERE/dist/egbar" "$NEW/egbar"; else tar -xzf "$SRC" -C "$NEW"; fi
   [ -x "$NEW/egbar/egbar" ] || { echo "The download does not hold egbar; nothing changed." >&2; exit 1; }
   pkill -x egbar 2>/dev/null || true
-  if [ -d "$DEST" ]; then rm -rf "$DEST.previous"; mv "$DEST" "$DEST.previous"; fi
+  [ -d "$DEST" ] && mv "$DEST" "$WORK/old"  # removed with $WORK once the new copy is in place
   mkdir -p "$(dirname "$DEST")" "$HOME/.local/bin" "$HOME/.config/autostart"
-  mv "$NEW/egbar" "$DEST"
+  if ! mv "$NEW/egbar" "$DEST"; then
+    [ -d "$WORK/old" ] && mv "$WORK/old" "$DEST"
+    echo "The new EG Bar could not be put in place; the old one is back." >&2; exit 1
+  fi
+  rm -rf "$DEST.previous"  # a copy older installers kept
   ln -sf "$DEST/egbar" "$HOME/.local/bin/egbar"
   ICON_SRC="$(find "$DEST" -maxdepth 2 -name egbar.png -print -quit)"
   if [ -n "$ICON_SRC" ]; then

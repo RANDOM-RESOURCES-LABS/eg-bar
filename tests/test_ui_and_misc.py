@@ -139,7 +139,7 @@ def test_mac_launch_agent_round_trip() -> None:
 
 
 def test_wol_packet() -> None:
-    pkt = wol.magic_packet("02:11:22:33:44:55")
+    pkt = wol.magic_packet("02:00:00:00:00:01")
     assert len(pkt) == 102 and pkt[:6] == b"\xff" * 6
     with pytest.raises(ValueError, match="looks wrong"):
         wol.magic_packet("zz:zz")

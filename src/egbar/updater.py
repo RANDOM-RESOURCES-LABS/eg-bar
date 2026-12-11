@@ -139,6 +139,27 @@ def install(assets: dict[str, int]) -> str:
     return "restart"
 
 
+def installed_root() -> Path | None:
+    """The installed app folder (EG Bar.app on the Mac, the egbar folder on Linux); None for a source run or
+    Windows (its installer replaces files in place)."""
+    if not frozen() or sys.platform == "win32":
+        return None
+    return _mac_app_path() if sys.platform == "darwin" else Path(sys.executable).resolve().parent
+
+
+def remove_previous() -> bool:
+    """After an update the old copy waits beside the new one only until the new one runs: then it goes, so one EG Bar
+    stays on the computer. Called at start. True when a copy was removed."""
+    root = installed_root()
+    if root is None:
+        return False
+    previous = root.with_name(root.name + ".previous")
+    if not previous.exists():
+        return False
+    shutil.rmtree(previous, ignore_errors=True)
+    return not previous.exists()
+
+
 def restart_command() -> list[str] | None:
     """How to start the new copy. Under the LaunchAgent a non-zero exit is enough (launchd restarts it)."""
     if sys.platform == "darwin":

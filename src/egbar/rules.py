@@ -262,7 +262,7 @@ class Builder:
         out = {"events"}
         lm, cp, t = (self.get(n) for n in ("local_models", "claude_plan", "tailscale"))
         checks = [
-            ("proxy", there("proxy_routes", True)),
+            ("proxy", there("proxy_routes", bool(self.get("proxy_routes").data.get("routes")))),
             ("local_models", there("local_models", bool(lm.ok and lm.data.get("using")))),
             ("claude_plan", there("claude_plan", bool(cp.ok and cp.data.get("age") is not None))),
             ("deepseek", there("deepseek", True)),
@@ -348,7 +348,7 @@ class Builder:
         info = self.forge_info()
         http_ok = self.http_ok()
         grace = False
-        if f.error == "not checked yet":
+        if f.error == "not checked yet" or not self.cfg.forge.ssh_host:  # not set up: nothing to watch
             return False, False
         miss = _counter(self.state, "forge", f.checked_at, info is None)
         th = self.cfg.thresholds
@@ -837,8 +837,12 @@ class Builder:
                 )
 
         n_deck = len(lines)
-        ctrl = Action("url", self.cfg.forge.ctrl_url, label="EG CTRL")
-        if forge_up:
+        ctrl = Action("url", self.cfg.forge.ctrl_url, label="EG CTRL") if self.cfg.forge.ctrl_url else None
+        if not self.cfg.forge.ssh_host:
+            lines.append(
+                Line("EG-FORGE: not set up", "quiet", "Add its ssh name and addresses in Settings > EG-FORGE.", ctrl)
+            )
+        elif forge_up:
             lines.append(Line("EG-FORGE: reachable", "good", "Read-only health check over ssh every minute.", ctrl))
         elif grace:
             lines.append(Line("EG-FORGE: slow to answer, proxy serving", "warn", action=ctrl))
@@ -886,7 +890,9 @@ class Builder:
     def forge(self, grace: bool) -> Section:
         f = self.get("forge")
         info = self.forge_info()
-        if grace:
+        if not self.cfg.forge.ssh_host:
+            lines = [Line("Not set up", "quiet", "Add its ssh name and addresses in Settings > EG-FORGE.")]
+        elif grace:
             lines = [
                 Line(
                     "Health check slow; the AI proxy is answering",
@@ -1021,7 +1027,7 @@ def build(results: dict[str, SourceResult], state: State, cfg: Config, now: floa
     if fresh and "five_hour" in plan:
         title_bits.append(f"C {plan['five_hour']}%")
     try:
-        if b.shown("nvidia") or "nvidia" not in b.found():  # NV 0 until NVIDIA is first used
+        if b.shown("nvidia") or (b.shown("proxy") and "nvidia" not in b.found()):  # NV 0 once the proxy is set up
             title_bits.append(f"NV {b.fm()['nv_today']}")
     except Exception:
         pass
@@ -1043,10 +1049,14 @@ def build(results: dict[str, SourceResult], state: State, cfg: Config, now: floa
         sections=sections,
         forge_up=forge_up,
         links=[
-            Link("Open EG CTRL", f.ctrl_url),
-            Link("Open Cockpit", f.cockpit_url),
-            Link("DeepSeek top-up", TOP_UP),
-            Link("NVIDIA limits", "https://build.nvidia.com"),
+            link
+            for link in (
+                Link("Open EG CTRL", f.ctrl_url),
+                Link("Open Cockpit", f.cockpit_url),
+                Link("DeepSeek top-up", TOP_UP),
+                Link("NVIDIA limits", "https://build.nvidia.com"),
+            )
+            if link.url  # EG-FORGE links only once set up in Settings
         ],
         update=update,
         notices=notices,

@@ -86,15 +86,18 @@ class Harness:
 
 @dataclass
 class Forge:
-    ssh_host: str = "eg-forge"
-    lan_ip: str = "192.168.1.20"
-    tailscale_ip: str = "100.64.0.10"
-    mac: str = "02:11:22:33:44:55"
-    broadcast: str = "192.168.1.255"
-    proxy_tunnel: str = "127.0.0.1:14000"
-    models_tunnel: str = "127.0.0.1:18080"
-    ctrl_url: str = "https://eg-forge.tailnet-name.ts.net"
-    cockpit_url: str = "https://eg-forge.local:9090"
+    """The owner's home server. Empty until set in Settings: nothing personal is built into the app, and every
+    EG-FORGE part (proxy routes, local models, health, wake) stays out of sight until its address is there."""
+
+    ssh_host: str = ""
+    lan_ip: str = ""
+    tailscale_ip: str = ""
+    mac: str = ""
+    broadcast: str = ""
+    proxy_tunnel: str = ""
+    models_tunnel: str = ""
+    ctrl_url: str = ""
+    cockpit_url: str = ""
 
 
 @dataclass

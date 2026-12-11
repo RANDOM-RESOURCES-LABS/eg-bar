@@ -65,9 +65,26 @@ def make_tool(isolated: Path) -> ToolMaker:
     return make
 
 
+def forge_cfg() -> Config:
+    """A config with an EG-FORGE set up, using documentation addresses (RFC 5737 / CGNAT / locally administered MAC),
+    never real ones: the shipped defaults are empty."""
+    cfg = Config()
+    f = cfg.forge
+    f.ssh_host = "forge-test"
+    f.lan_ip = "192.0.2.10"
+    f.tailscale_ip = "100.64.0.10"
+    f.mac = "02:00:00:00:00:01"
+    f.broadcast = "192.0.2.255"
+    f.proxy_tunnel = "127.0.0.1:14000"
+    f.models_tunnel = "127.0.0.1:18080"
+    f.ctrl_url = "https://ctrl.example"
+    f.cockpit_url = "https://cockpit.example:9090"
+    return cfg
+
+
 @pytest.fixture
 def cfg() -> Config:
-    return Config()
+    return forge_cfg()
 
 
 @pytest.fixture

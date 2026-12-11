@@ -1,5 +1,22 @@
 # EG Bar 2 status
 
+## HANDOFF 2026-12-11 (v2.0.6): nothing personal built in; one EG Bar on the computer
+- **State:** v2.0.6 committed, pushed and tagged; installed on this Mac with `install.sh --local` (the build moved
+  out of `dist/`), the only copy, running from LaunchAgent `com.eg.egbar`.
+- **Built:** EG-FORGE defaults are empty (were the owner's ssh name, LAN/Tailscale addresses, tailnet name, MAC):
+  sources skip routes and the ssh check that are not set up, rules hide EG-FORGE parts and their problems, links
+  only when set, wake asks for the MAC, Settings accepts empty fields with neutral examples as placeholders. The
+  owner's own values were already in `~/Library/Application Support/EG Bar/config.toml` (checked: all 9 set), so
+  nothing changes on this Mac. One copy only: `install.sh` keeps the old app just until the new one is in place
+  (rolls back if the move fails), `--local` moves the build out of `dist/`, the in-app updater's leftover
+  `.previous` is removed when the new copy starts (`updater.remove_previous`).
+- **Cleaned on this Mac:** `~/Applications/EG Bar.app.previous` (2.0.4) and the repo's `dist/` and `build/` moved to
+  the Trash. Search by bundle id now finds only `~/Applications/EG Bar.app`; no other EG Bar launch agent or app
+  (the old Swift EG Bar exists only as source in `EG-FORGE/mac/eg-bar`).
+- **Checked:** gates clean; pytest 129 passed (new: shipped defaults empty, no EG-FORGE parts/problems/links/NV
+  without it, sources skip what is not set up, Settings accepts empty, leftover copy removed at start). Live run with
+  an empty config: no EG-FORGE lines, bar not red, title without NV.
+
 ## HANDOFF 2026-12-11 (v2.0.5): what shows per item, setup, Found card, own harnesses, detachable panel; star back
 - **State:** v2.0.5 committed, pushed and tagged; installed on this Mac with `install.sh --local` (same code).
   v2.0.4 was tagged but never published: its Windows job failed one test (the fake `random` tool had no `.cmd` on

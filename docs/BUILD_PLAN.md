@@ -163,6 +163,10 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 - **Detachable panel**: drag the panel's header and let go: it stays open as a small always-on-top window where it
   was dropped (does not close when you click elsewhere or open something). A click on the menu bar icon brings it
   back under the bar as the popup; Esc closes it.
+- **Nothing personal built in** (owner, 2026-12-11): every EG-FORGE setting (ssh name, addresses, MAC, tunnels,
+  links) is empty by default; the owner's values live only in their own `config.toml`. Until set, the proxy routes,
+  local models, EG-FORGE health and wake stay out of sight (not found), EG-FORGE links are left out of Links, the
+  title has no NV count, and Settings accepts the fields empty (filled ones must be usable).
 - **Settings**: start at login, what shows (per item, "not found yet" marked), your harnesses, intervals,
   thresholds (DeepSeek low, NVIDIA/min, plan %), EG-FORGE host/IP/MAC, ssh host alias. Plain words, standard labels.
   `config.toml` version 2: a v1 section that was off turns its items off.
@@ -177,8 +181,8 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 | Build | PyInstaller onedir → `EG Bar.app` (`LSUIElement`, `NSLocalNetworkUsageDescription` so the LAN probe is allowed), zip | PyInstaller onedir → Inno Setup per-user installer (no admin) | PyInstaller onedir → tar.gz (+ `.desktop`) |
 | Start at login | LaunchAgent `com.eg.egbar` (same label as today, so it **replaces** the old one; KeepAlive on crash, stays quit after Quit) | `HKCU\...\Run` value | `~/.config/autostart/egbar.desktop` |
 | Signing | ad-hoc (`codesign -s -`), as today | unsigned (SmartScreen asks once) | — |
-| Install | `scripts/install.sh`: `gh release download` latest, replace `~/Applications/EG Bar.app` (old kept as `.previous`), load agent | `scripts/install.ps1` same with `gh` | `scripts/install.sh` |
-| Update | in-app: release newer → download asset + `SHA256SUMS`, verify, swap, restart; token from Keychain/Credential Manager/`gh` | same | same |
+| Install | `scripts/install.sh`: `gh release download` latest, replace `~/Applications/EG Bar.app` (old copy only until the new one is in place; `--local` moves the build out of `dist/`), load agent | `scripts/install.ps1` same with `gh` | `scripts/install.sh` |
+| Update | in-app: release newer → download asset + `SHA256SUMS`, verify, swap, restart; the old copy is removed when the new one starts (one EG Bar on the computer, owner 2026-12-11); token from Keychain/Credential Manager/`gh` | same | same |
 
 ## 9. CI (GitHub Actions, GitHub-hosted runners)
 - `ci.yml` on push/PR: `ruff format --check`, `ruff check`, `pyright`, `pytest` (Qt offscreen) on `ubuntu-latest`,
@@ -218,7 +222,7 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 | D1 | Stack | **Python + PySide6 + PyInstaller** (§3). Runner-up: Tauri v2 if a ~10 MB app matters more than staying in Python. |
 | D2 | Repo name / visibility | **`RANDOM-RESOURCES-LABS/eg-bar`, private**, next to `eg-opencode` (owner, 2026-12-10; was `made-eg/eg-bar`). |
 | D3 | Distribution | **GitHub releases** + install scripts using `gh`, in-app updater with the token from Keychain / Credential Manager / `gh`. (A private repo needs a token to download; making the repo public would avoid that — no secrets are in it.) |
-| D4 | Replace the Mac EG Bar? | **Yes**: same LaunchAgent label; old app kept as `EG Bar.app.previous`; `EG-FORGE/mac/eg-bar` gets a README line pointing here (code left in place, nothing deleted). |
+| D4 | Replace the Mac EG Bar? | **Yes**: same LaunchAgent label; no old copy kept (owner 2026-12-11: one EG Bar on the computer; go back with `install.sh vX.Y.Z`); `EG-FORGE/mac/eg-bar` gets a README line pointing here (code left in place, nothing deleted). |
 | D5 | Per-model requests on the server | **Keep the read-only ssh probe** (works today, no server change). Windows then needs the `eg-forge` ssh key/config too; without it Windows shows route health only. Later option: a tiny read-only `/usage/today` endpoint on EG-FORGE (server change, your call). |
 | D6 | Claude plan % on Windows | It comes from the Claude Code status line. **Add the same status-line writer to Windows' `~/.claude/settings.json`** (I give you one command); until then the line says "no data on this PC". |
 | D7 | Code signing | **Unsigned / ad-hoc** (personal use). Apple Developer ($99/yr) and a Windows certificate only if you want to hand it to others. |

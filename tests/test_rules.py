@@ -9,11 +9,11 @@ from egbar import rules
 from egbar.config import Config
 from egbar.model import SourceResult
 from egbar.state import State
-from tests.conftest import all_text, forge_info, healthy_results, ok
+from tests.conftest import all_text, forge_cfg, forge_info, healthy_results, ok
 
 
 def build(results: dict[str, SourceResult], state: State, cfg: Config | None = None) -> rules.Status:
-    return rules.build(results, state, cfg or Config())
+    return rules.build(results, state, cfg or forge_cfg())
 
 
 def texts(status: rules.Status) -> list[str]:
@@ -78,7 +78,7 @@ def test_server_side_problems(state: State) -> None:
         "Disk 91% full",
         "Only 0.4 GB memory free",
     ]
-    assert all(p.fix.startswith("ssh eg-forge ") for p in s.problems)
+    assert all(p.fix.startswith("ssh forge-test ") for p in s.problems)
 
 
 def test_restart_alert_only_when_the_count_goes_up(state: State) -> None:
@@ -98,7 +98,8 @@ def test_proxy_unreachable_from_here_after_two_misses(state: State) -> None:
     s = None
     for i in range(2):
         r = healthy_results()
-        r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)
+        down = [{"name": "tunnel", "addr": "127.0.0.1:14000", "up": False, "ms": None, "error": "refused"}]
+        r["proxy_routes"] = ok("proxy_routes", routes=down, using=None)  # set up, nothing answers
         r["proxy_routes"].checked_at = 10.0 + i
         s = build(r, state)
     assert s is not None

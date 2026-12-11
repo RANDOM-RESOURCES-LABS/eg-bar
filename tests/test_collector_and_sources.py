@@ -202,9 +202,9 @@ def test_forge_check_with_fake_ssh(ctx: Context, make_tool: ToolMaker, isolated:
     r = forge_ssh.check(ctx)
     assert r.ok and r.data["info"]["proxy"] == "healthy" and len(r.data["rows"]) == 1
     # later failure falls back to the cached server log
-    make_tool("ssh", "sys.stderr.write('ssh: Could not resolve hostname eg-forge: nodename'); sys.exit(255)")
+    make_tool("ssh", "sys.stderr.write('ssh: Could not resolve hostname forge-test: nodename'); sys.exit(255)")
     r = forge_ssh.check(ctx)
-    assert not r.ok and r.error == "ssh to eg-forge is not set up on this computer"
+    assert not r.ok and r.error == "ssh to forge-test is not set up on this computer"
     assert len(r.data["rows"]) == 1 and r.data["rows_at"]
     make_tool("ssh", "sys.stderr.write('Connection timed out during banner exchange'); sys.exit(255)")
     assert forge_ssh.check(ctx).error == "EG-FORGE did not answer ssh in time (busy or off)"

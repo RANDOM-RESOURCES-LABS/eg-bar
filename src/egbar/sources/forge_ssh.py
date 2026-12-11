@@ -86,6 +86,8 @@ def _cached_rows() -> tuple[list[dict[str, Any]], float | None]:
 
 def check(ctx: Context) -> SourceResult:
     host = ctx.config.forge.ssh_host
+    if not host:  # not set up in Settings: nothing to check, and nothing wrong
+        return SourceResult("forge", True, {"set_up": False, "info": None, "rows": []})
     argv = ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, PROBE]
     try:
         r = procs.run(argv, timeout=TIMEOUT)

@@ -57,6 +57,17 @@ FORGE_NAMES = {
     "ctrl_url": "EG CTRL link",
     "cockpit_url": "Cockpit link",
 }
+FORGE_EXAMPLES = {  # neutral examples shown in the empty fields
+    "ssh_host": "myserver",
+    "lan_ip": "192.168.1.20",
+    "tailscale_ip": "100.64.0.20",
+    "mac": "02:11:22:33:44:55",
+    "broadcast": "192.168.1.255",
+    "proxy_tunnel": "127.0.0.1:14000",
+    "models_tunnel": "127.0.0.1:18080",
+    "ctrl_url": "https://myserver.example",
+    "cockpit_url": "https://myserver.local:9090",
+}
 HOSTPORT = re.compile(r"^[A-Za-z0-9.\-]+:\d{1,5}$")
 MAC = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 SSH_NAME = re.compile(r"^[A-Za-z0-9._\-]+$")
@@ -88,22 +99,23 @@ def validate(cfg: Config) -> str:
         if h.program in programs:
             return f"The program {h.program} is listed twice under Your harnesses."
         programs.add(h.program)
-    f = cfg.forge
-    if not SSH_NAME.match(f.ssh_host):
+    f = cfg.forge  # every EG-FORGE field may stay empty (not used); a filled one must be usable
+    if f.ssh_host and not SSH_NAME.match(f.ssh_host):
         return "The ssh name may use letters, digits, dot, dash and underscore only."
     for name in ("lan_ip", "tailscale_ip", "broadcast"):
         try:
-            ipaddress.IPv4Address(getattr(f, name))
+            if getattr(f, name):
+                ipaddress.IPv4Address(getattr(f, name))
         except ValueError:
-            return f"{FORGE_NAMES[name]} must be an address like 192.168.1.20."
-    if not MAC.match(f.mac):
-        return "The network card address must look like 02:11:22:33:44:55."
+            return f"{FORGE_NAMES[name]} must be an address like 192.168.1.20, or empty."
+    if f.mac and not MAC.match(f.mac):
+        return "The network card address must look like 02:11:22:33:44:55, or be empty."
     for name in ("proxy_tunnel", "models_tunnel"):
-        if not HOSTPORT.match(getattr(f, name)):
-            return f"{FORGE_NAMES[name]} must look like 127.0.0.1:14000."
+        if getattr(f, name) and not HOSTPORT.match(getattr(f, name)):
+            return f"{FORGE_NAMES[name]} must look like 127.0.0.1:14000, or be empty."
     for name in ("ctrl_url", "cockpit_url"):
-        if not getattr(f, name).startswith(("https://", "http://")):
-            return f"{FORGE_NAMES[name]} must start with https://"
+        if getattr(f, name) and not getattr(f, name).startswith(("https://", "http://")):
+            return f"{FORGE_NAMES[name]} must start with https://, or be empty."
     return ""
 
 
@@ -210,9 +222,13 @@ class SettingsDialog(QDialog):
 
         g = QGroupBox("EG-FORGE")
         fl = QFormLayout(g)
+        note = QLabel("Your home server. Leave these empty if you have none: its parts then stay out of sight.")
+        note.setWordWrap(True)
+        fl.addRow(note)
         self.forge: dict[str, QLineEdit] = {}
         for key, label in FORGE_NAMES.items():
             le = QLineEdit(getattr(self.cfg.forge, key))
+            le.setPlaceholderText(FORGE_EXAMPLES[key])
             self.forge[key] = le
             fl.addRow(label, le)
         v.addWidget(g)

@@ -295,8 +295,13 @@ class EGBar(QObject):
 
     def wake(self) -> None:
         f = self.cfg.forge
+        if not f.mac:
+            QMessageBox.information(
+                None, "EG Bar", "Add EG-FORGE's network card (MAC) address in Settings > EG-FORGE to wake it."
+            )
+            return
         try:
-            sent = wol.wake(f.mac, f.broadcast)
+            sent = wol.wake(f.mac, f.broadcast or "255.255.255.255")
         except ValueError as e:
             QMessageBox.warning(None, "EG Bar", str(e))
             return
@@ -415,6 +420,8 @@ def run() -> int:
     if server is None:
         print("EG Bar is already running.", file=sys.stderr)
         return 0
+    if updater.remove_previous():
+        log.info("removed the copy kept from before the last update")
     bar = EGBar(qapp)
     code = qapp.exec()
     del bar, server

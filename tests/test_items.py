@@ -18,7 +18,7 @@ from egbar.state import State
 from egbar.ui import settings as settings_ui
 from egbar.ui.panel import Panel
 from egbar.ui.setup import SetupDialog
-from tests.conftest import healthy_results, ok
+from tests.conftest import forge_cfg, healthy_results, ok
 
 
 def with_tool(installed: bool = True, running: int = 0, program: str = "random", custom: bool = True):
@@ -48,14 +48,14 @@ def lines(status: rules.Status) -> list[str]:
 
 
 def done() -> Config:
-    cfg = Config()
+    cfg = forge_cfg()
     cfg.setup_done = True
     return cfg
 
 
 # ---------- rules ----------
 def test_before_setup_found_items_show_and_nothing_asks(state: State) -> None:
-    s = rules.build(with_tool(running=2), state, Config())
+    s = rules.build(with_tool(running=2), state, forge_cfg())
     v = view(s, "cli:random")
     assert v.found and v.shown and not v.asking
     assert "Random: 2 running" in lines(s)
@@ -191,7 +191,7 @@ def test_found_card_asks_two_at_a_time_and_points_to_settings(qtbot, state: Stat
 
 
 def test_setup_lists_found_ticked_and_saves_choices(qtbot, state: State) -> None:
-    s = rules.build(with_tool(), state, Config())
+    s = rules.build(with_tool(), state, forge_cfg())
     dlg = SetupDialog(s.items)
     qtbot.addWidget(dlg)
     assert dlg.boxes["cli:random"].isChecked() and "agent_deck" not in dlg.boxes  # not found: greyed list only
@@ -231,7 +231,7 @@ def test_settings_own_harness_rows_and_checks(qtbot) -> None:
 def test_dragging_the_header_detaches_the_panel(qtbot, state: State) -> None:
     panel = Panel(popup=True)
     qtbot.addWidget(panel)
-    panel.set_status(rules.build(healthy_results(), state, Config()), stale=False, busy=False)
+    panel.set_status(rules.build(healthy_results(), state, forge_cfg()), stale=False, busy=False)
     panel.show()
     head = panel.findChild(QWidget, "head")
     assert head is not None
@@ -250,9 +250,66 @@ def test_dragging_the_header_detaches_the_panel(qtbot, state: State) -> None:
 def test_a_click_on_the_header_does_not_detach(qtbot, state: State) -> None:
     panel = Panel(popup=True)
     qtbot.addWidget(panel)
-    panel.set_status(rules.build(healthy_results(), state, Config()), stale=False, busy=False)
+    panel.set_status(rules.build(healthy_results(), state, forge_cfg()), stale=False, busy=False)
     panel.show()
     head = panel.findChild(QWidget, "head")
     assert head is not None
     QTest.mouseClick(head, Qt.MouseButton.LeftButton, pos=QPoint(20, 10))
     assert not panel.detached
+
+
+# ---------- nothing personal built in ----------
+def test_shipped_defaults_hold_nothing_personal() -> None:
+    from dataclasses import asdict
+
+    assert all(v == "" for v in asdict(Config().forge).values())
+
+
+def test_without_eg_forge_its_parts_stay_out_of_sight(state: State) -> None:
+    r = healthy_results()
+    r["forge"] = SourceResult("forge", True, {"set_up": False, "info": None, "rows": []})
+    r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)
+    r["local_models"] = ok("local_models", routes=[], using=None)
+    s = rules.build(r, state, Config())
+    assert s.problems == [] and s.level != "bad"
+    for key in ("forge", "proxy", "local_models"):
+        assert not view(s, key).found
+    assert not any(t.startswith(("EG-FORGE", "AI proxy", "Best now", "Local models")) for t in lines(s))
+    assert [link.label for link in s.links] == ["DeepSeek top-up", "NVIDIA limits"]
+    assert not s.title.startswith("NV") and "NV" not in s.title  # no proxy: no NVIDIA count in the menu bar
+
+
+def test_sources_skip_what_is_not_set_up(ctx: Context) -> None:
+    from egbar.sources import forge_ssh, proxy_routes
+
+    ctx.config.forge = Config().forge
+    assert proxy_routes.routes(ctx) == []
+    r = forge_ssh.check(ctx)  # no ssh run at all
+    assert r.ok and r.data["set_up"] is False and r.data["info"] is None
+
+
+def test_settings_accept_empty_eg_forge_fields() -> None:
+    assert settings_ui.validate(Config()) == ""
+    c = Config()
+    c.forge.lan_ip = "not an address"
+    assert "address" in settings_ui.validate(c)
+
+
+# ---------- one EG Bar on the computer ----------
+def test_copy_kept_from_the_last_update_is_removed_at_start(isolated, monkeypatch: pytest.MonkeyPatch) -> None:
+    from egbar import updater
+
+    root = isolated / "EG Bar.app"
+    (root / "Contents").mkdir(parents=True)
+    previous = isolated / "EG Bar.app.previous"
+    (previous / "Contents").mkdir(parents=True)
+    monkeypatch.setattr(updater, "installed_root", lambda: root)
+    assert updater.remove_previous() and not previous.exists() and root.exists()
+    assert not updater.remove_previous()  # nothing left to remove
+
+
+def test_source_run_removes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from egbar import updater
+
+    monkeypatch.setattr(updater, "frozen", lambda: False)
+    assert updater.installed_root() is None and not updater.remove_previous()
