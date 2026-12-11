@@ -6,8 +6,11 @@
 - Fixed on the way: unused import (CI lint); Windows refused-connect test (Windows times out instead of refusing);
   the windowed Windows build crashed on `--once` (no stdout) and its error dialog hung CI for hours -> `--out FILE`,
   no stdout needed, error dialogs off, `os._exit` after the answer, smoke runs capped at 3 min, job 30 min.
-- Still the old Swift EG Bar in the menu bar. Next: `scripts/install.sh` on this Mac (owner's look), then
-  `scripts\install.ps1` on Windows, then retire the old one (README pointer, GENERAL map).
+- **Installed on this Mac** (owner ran `scripts/install.sh --local`, same code as the release): `~/Applications/EG Bar.app`
+  v2.0.0 runs from LaunchAgent `com.eg.egbar` (state running); the old Swift app is kept as `EG Bar.app.previous`.
+  Open problems it shows right now are real: DeepSeek balance $0.00; EG-FORGE ssh often slow to answer.
+- Next: owner compares it in the menu bar; `scripts\install.ps1` on Windows; README pointer in `EG-FORGE/mac/eg-bar`
+  and the GENERAL map (other repos, not done here). Undo: move `EG Bar.app.previous` back and run the old `build.sh`.
 
 ## HANDOFF 2026-12-11: built, tested, packaged; pushed and v2.0.0 tagged (superseded: release done, see above)
 - **State:** all code committed on `main` and pushed to `RANDOM-RESOURCES-LABS/eg-bar`; tag `v2.0.0` pushed, which runs
