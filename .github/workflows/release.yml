@@ -1,0 +1,102 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            asset: EG-Bar-macos-x86_64.zip
+          - os: windows-latest
+            asset: EG-Bar-windows-x64-setup.exe
+          - os: ubuntu-latest
+            asset: EG-Bar-linux-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv and Python 3.13
+        uses: astral-sh/setup-uv@v10.4.2  # no major tags upstream since v8
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Qt system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - run: uv sync --frozen
+      - name: Tag matches the app version
+        shell: bash
+        run: |
+          v=$(uv run python -c "import egbar; print(egbar.__version__)")
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} but egbar.__version__ is $v"; exit 1; }
+      - run: uv run pytest -q
+      - run: uv run pyinstaller --noconfirm --clean packaging/egbar.spec
+
+      - name: macOS bundle, smoke run, zip
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --deep --sign - "dist/EG Bar.app"
+          "dist/EG Bar.app/Contents/MacOS/EGBar" --once > once.json
+          python3 -c "import json; d=json.load(open('once.json')); assert d['sections'], d"
+          "dist/EG Bar.app/Contents/MacOS/EGBar" --snapshot snap.png
+          test -s snap.png
+          cd dist && ditto -c -k --sequesterRsrc --keepParent "EG Bar.app" "../${{ matrix.asset }}"
+
+      - name: Linux smoke run, tar
+        if: runner.os == 'Linux'
+        run: |
+          dist/egbar/egbar --once > once.json
+          python3 -c "import json; d=json.load(open('once.json')); assert d['sections'], d"
+          dist/egbar/egbar --snapshot snap.png
+          test -s snap.png
+          tar -C dist -czf "${{ matrix.asset }}" egbar
+
+      - name: Windows smoke run, installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # a windowed exe has no console: check the exit code and the file it writes
+          $p = Start-Process -FilePath dist\egbar\egbar.exe -ArgumentList "--snapshot","snap.png" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path snap.png)) { throw "snapshot failed: $($p.ExitCode)" }
+          $p = Start-Process -FilePath dist\egbar\egbar.exe -ArgumentList "--once" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--once failed: $($p.ExitCode)" }
+          $v = (uv run python -c "import egbar; print(egbar.__version__)").Trim()
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DMyVersion=$v" packaging\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+          Move-Item "dist\${{ matrix.asset }}" "${{ matrix.asset }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd assets
+          sha256sum EG-Bar-* > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --title "EG Bar ${GITHUB_REF_NAME}" \
+            --notes "Mac (Intel, unsigned: ad-hoc), Windows (per-user installer, unsigned), Linux (built in CI, not yet tried on a real desktop). Install: scripts/install.sh or scripts/install.ps1." \
+            EG-Bar-* SHA256SUMS

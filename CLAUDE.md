@@ -16,10 +16,12 @@ Read first: `docs/STATUS.md` (newest HANDOFF on top), then `docs/BUILD_PLAN.md`.
 - Every source can fail alone and shows "unknown" with a plain reason; the app never crashes on bad data.
 - Plain words on screen; standard short button labels.
 
-## Commands (once built)
+## Commands
 - `uv sync` · `uv run egbar` (tray app) · `uv run egbar --text` / `--json` / `--snapshot out.png [--dark]`
 - Gates: `uv run ruff format --check .` · `uv run ruff check .` · `uv run pyright` · `QT_QPA_PLATFORM=offscreen uv run pytest`
-- Build: `uv run pyinstaller packaging/egbar.spec`; Mac install: `scripts/install.sh`
+- Build: `uv run pyinstaller packaging/egbar.spec`; install: `scripts/install.sh [vX.Y.Z|--local]` (Mac/Linux), `scripts/install.ps1` (Windows)
+- Release: bump `version` in `pyproject.toml` and `src/egbar/__init__.py`, push, then tag `vX.Y.Z` (CI builds and publishes)
+- Tests bind 127.0.0.1 ports (fake HTTP server): run pytest outside Claude Code's sandbox.
 
 ## Environment notes
 - This Mac is Intel (x86_64), macOS 26. Claude Code's sandbox blocks `opencode` (it writes its log) and LAN/Tailscale

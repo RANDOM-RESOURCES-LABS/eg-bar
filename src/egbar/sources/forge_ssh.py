@@ -86,7 +86,7 @@ def _cached_rows() -> tuple[list[dict[str, Any]], float | None]:
 
 def check(ctx: Context) -> SourceResult:
     host = ctx.config.forge.ssh_host
-    argv = ["ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", host, PROBE]
+    argv = ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, PROBE]
     try:
         r = procs.run(argv, timeout=TIMEOUT)
     except procs.ToolMissing:

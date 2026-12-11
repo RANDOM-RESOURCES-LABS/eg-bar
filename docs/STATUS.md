@@ -1,6 +1,28 @@
 # EG Bar 2 status
 
-## HANDOFF 2026-12-10: GitHub repo created
+## HANDOFF 2026-12-11: built, tested, packaged; pushed and v2.0.0 tagged (release built by CI)
+- **State:** all code committed on `main` and pushed to `RANDOM-RESOURCES-LABS/eg-bar`; tag `v2.0.0` pushed, which runs
+  `release.yml` (Mac zip, Windows installer, Linux tar.gz, SHA256SUMS). Nothing installed on this Mac yet: the old Swift
+  EG Bar (`EG-FORGE/mac/eg-bar`, LaunchAgent `com.eg.egbar`) is still the one running. Nothing put on EG-FORGE.
+- **Built** (plan §4-§10): 12 sources (`src/egbar/sources/`), rules ported from `eg_bar.py` (same wording/thresholds)
+  plus Proxies and Harnesses, collector (thread pool, per-source interval and hard timeout, no overlapping refresh,
+  hung source shown as unknown), Decimal money (`money.py`), keys read in-process only (`secrets.py`), Mac
+  `NSStatusItem` tray (SF Symbol + title, red when something needs you, clock when stale) and Qt tray on
+  Windows/Linux, panel in the old layout, settings window (`config.toml`, atomic, versioned), Wake-on-LAN, in-app
+  updater (download + SHA256 check + swap), CLI `--text/--json/--once/--snapshot [--dark]`.
+- **Checked:** gates pass (ruff format/check, pyright 0 errors, pytest 78 passed, Qt offscreen). Live on this Mac:
+  `egbar --text` shows every section with real data; snapshot light/dark looked at; the menu bar item measured
+  141 px wide with title; PyInstaller build `dist/EG Bar.app` (88 MB) runs `--once` and `--snapshot`.
+- **Seen live:** EG-FORGE ssh often answers slowly ("timed out during banner exchange", 3-15 s): ConnectTimeout
+  raised 5 → 10 s; the 3-check grace still applies. DeepSeek balance is $0.00 (shows as a problem, correctly).
+- **Not looked at:** the menu bar by eye (no screen capture permission here: the owner should glance at it), a real
+  Windows PC (paths assumed), any Linux desktop (D8).
+- **Next:** 1) check the release run is green (`gh run list --repo RANDOM-RESOURCES-LABS/eg-bar`); 2) on this Mac run
+  `scripts/install.sh` (replaces the old app, keeps `EG Bar.app.previous`, same LaunchAgent label) and compare with
+  the old bar; 3) on Windows run `scripts\install.ps1`; 4) then add a README line in `EG-FORGE/mac/eg-bar` pointing
+  here and update the GENERAL map (D4, plan §11.5).
+
+## HANDOFF 2026-12-10: GitHub repo created (superseded)
 - Private repo `RANDOM-RESOURCES-LABS/eg-bar` (next to `eg-opencode`; created as `made-eg/eg-bar`, then transferred); `main` pushed (first commit `e5f8d2a`: docs, `pyproject.toml`, `uv.lock`,
   `.gitignore`). Empty folders are not in git until they hold files. Still no source code: next is the build per plan
   §4-§10 (see the block below).

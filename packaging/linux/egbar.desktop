@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=EG Bar
+Comment=Status of the AI setup (read-only)
+Exec=egbar
+Terminal=false
+Categories=Utility;

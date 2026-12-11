@@ -110,9 +110,7 @@ def test_hung_command_is_killed_at_its_timeout(make_tool: ToolMaker, isolated: P
             break
         time.sleep(0.1)
     alive = psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
-    if os.name != "nt":
-        # the sh wrapper execs Python, so the pid is the very process that was killed
-        assert not alive
+    assert not alive  # the tool and its wrapper's child are both gone
 
 
 def test_secret_goes_in_on_stdin_not_argv(make_tool: ToolMaker, isolated: Path) -> None:

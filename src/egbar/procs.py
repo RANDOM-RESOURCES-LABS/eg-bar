@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+import psutil
 
 from egbar.config import home
 
@@ -71,20 +74,36 @@ def run(argv: list[str], timeout: float, stdin: str | None = None, cwd: str | No
         raise ToolMissing(argv[0])
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     try:
-        r = subprocess.run(
+        proc = subprocess.Popen(
             [exe, *argv[1:]],
-            input=stdin,
-            capture_output=True,
+            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
             cwd=cwd,
             creationflags=flags,
-            stdin=None if stdin is not None else subprocess.DEVNULL,
         )
-    except subprocess.TimeoutExpired as e:  # subprocess.run has already killed the child
-        raise ToolTimeout(argv[0]) from e
     except FileNotFoundError as e:
         raise ToolMissing(argv[0]) from e
-    return Ran(r.returncode, r.stdout or "", r.stderr or "")
+    try:
+        out, err = proc.communicate(input=stdin, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        _kill_tree(proc)
+        raise ToolTimeout(argv[0]) from e
+    return Ran(proc.returncode, out or "", err or "")
+
+
+def _kill_tree(proc: subprocess.Popen[str]) -> None:
+    """Stop the tool and anything it started (a .cmd shim or wrapper script would otherwise keep the pipes open)."""
+    try:
+        children = psutil.Process(proc.pid).children(recursive=True)
+    except (psutil.Error, OSError):
+        children = []
+    for c in children:
+        with contextlib.suppress(psutil.Error, OSError):
+            c.kill()
+    proc.kill()
+    with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+        proc.communicate(timeout=5)

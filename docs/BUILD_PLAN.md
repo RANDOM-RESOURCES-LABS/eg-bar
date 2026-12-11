@@ -1,6 +1,6 @@
 # EG Bar 2 — build plan
 
-Status: **approved by the owner 2026-12-09 (all D1-D10 as recommended)**. Build started: environment only (see STATUS).
+Status: **approved 2026-12-09 (all D1-D10)**. **Built 2026-12-11** (v2.0.0): see STATUS for what was checked.
 
 One status app for the owner's AI setup that lives in the **macOS menu bar** and the **Windows system tray** (Linux
 tray as a plus). It replaces the Mac-only EG Bar (`EG-FORGE/mac/eg-bar`: SwiftUI shell + `eg_bar.py` data script).
@@ -197,5 +197,18 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 | D9 | EG-FORGE ssh from the app | The app makes the same read-only ssh check every minute as the current EG Bar does. Rule 1 of `EG_FORGE.md` asks before connecting: **approve this standing read-only check for the app** (no changes on EG-FORGE, ever). |
 | D10 | Panel look | **Keep the old panel's layout** (owner already uses it) with the new Proxies/Harnesses sections; system font, system light/dark. |
 
+## What was built (2026-12-11)
+As §4, with these differences: sources return raw data and `rules.py` builds every line (so one rule can use several
+sources, e.g. the EG-FORGE grace uses the proxy routes); `money.py`, `procs.py` (tool lookup + hard timeout that kills
+the whole process tree), `platform/cocoa.py` (pyobjc loaded by name so pyright checks the rest), `updater.py`; the
+old script's newer providers (Cerebras, Gemini, Cohere month, Cloudflare) are kept. Packaging: `packaging/egbar.spec`,
+`packaging/entry.py`, `packaging/windows/installer.iss`, `packaging/linux/egbar.desktop`, `scripts/install.sh`
+(Mac/Linux, `--local` for a dist/ build), `scripts/install.ps1`. CI: `.github/workflows/ci.yml` (3 OSes),
+`release.yml` (tag `v*`, tag must equal `egbar.__version__`).
+
 ## Not done (named)
-Nothing yet — plan stage.
+- Install on this Mac and retire the old Swift EG Bar (owner's look first; `scripts/install.sh`), then the README
+  pointer in `EG-FORGE/mac/eg-bar` and the GENERAL map (§11 items 2 and 5).
+- Windows: never run on the real PC; Claude/OpenCode app paths are the usual install folders, unverified.
+- Linux: built and smoke-run in CI only (D8).
+- Claude plan % on Windows needs the status-line writer there (D6).
