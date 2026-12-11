@@ -1,4 +1,4 @@
-"""EG-FORGE's local model server (the router's web page answers /login) on tunnel, home network and Tailscale."""
+"""The home server's local model server (the router's web page answers /login) on tunnel, home network and Tailscale."""
 
 from __future__ import annotations
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
@@ -86,9 +87,11 @@ class Harness:
 
 @dataclass
 class Forge:
-    """The owner's home server. Empty until set in Settings: nothing personal is built into the app, and every
-    EG-FORGE part (proxy routes, local models, health, wake) stays out of sight until its address is there."""
+    """The home server (the key `forge` is kept for older config files). Empty until set in Settings: nothing
+    personal is built into the app, and every server part (proxy routes, local models, health, wake) stays out of
+    sight until its address is there. `name` is what the screens call it."""
 
+    name: str = "Home server"
     ssh_host: str = ""
     lan_ip: str = ""
     tailscale_ip: str = ""
@@ -98,6 +101,38 @@ class Forge:
     models_tunnel: str = ""
     ctrl_url: str = ""
     cockpit_url: str = ""
+    # What the health check looks at on the server; each empty one is simply not checked.
+    proxy_container: str = ""  # Docker container of the AI proxy (health, restarts, usage log)
+    proxy_log: str = ""  # its usage log, a path inside that container
+    proxy_dir: str = ""  # its compose folder, only for the restart command shown in a fix
+    panel_service: str = ""  # systemd service of a control panel
+    panel_health: str = ""  # an address on the server that answers when the panel is fine
+    backup_service: str = ""  # systemd service that makes backups
+    copy_service: str = ""  # systemd service that copies the backups elsewhere
+
+
+SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,99}$")  # container / service names
+SAFE_PATH = re.compile(r"^/[A-Za-z0-9/_.-]{1,200}$")
+SAFE_URL = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9/_.~%?=&-]*)?$")
+CHECK_FIELDS = {  # Forge field -> the pattern a value must match to be sent to the server
+    "proxy_container": SAFE_NAME,
+    "proxy_log": SAFE_PATH,
+    "proxy_dir": SAFE_PATH,
+    "panel_service": SAFE_NAME,
+    "panel_health": SAFE_URL,
+    "backup_service": SAFE_NAME,
+    "copy_service": SAFE_NAME,
+}
+
+
+def check_value(field_name: str, value: str) -> str:
+    """The value when it is empty or safe to put in the server check, else '' (never sent)."""
+    pattern = CHECK_FIELDS[field_name]
+    return value if value and pattern.match(value) else ""
+
+
+def server_name(cfg: Config) -> str:
+    return cfg.forge.name.strip() or "Home server"
 
 
 @dataclass

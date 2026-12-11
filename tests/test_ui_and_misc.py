@@ -92,7 +92,7 @@ def test_app_menu_and_refresh_wired(qtbot, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(app_mod.SetupDialog, "exec", lambda self: opened.append(1) or 0)  # closed without Save
     bar = app_mod.EGBar(app_mod.QApplication.instance())  # type: ignore[arg-type]
     labels = [a.text() for a in bar.menu.actions()]
-    assert labels == ["Refresh", "Open panel", "Wake EG-FORGE", "Settings", "Quit"]
+    assert labels == ["Refresh", "Open panel", "Wake server", "Settings", "Quit"]
     qtbot.waitUntil(lambda: bar.status is not None, timeout=5000)
     assert bar.status is not None and bar.status.title.startswith("C 30%")
     qtbot.waitUntil(lambda: bool(opened), timeout=5000)  # first start: the setup window opens

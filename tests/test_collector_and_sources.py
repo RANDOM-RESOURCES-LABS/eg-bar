@@ -180,7 +180,7 @@ def test_claude_sessions_live_dead_and_reused(home: Path, ctx: Context) -> None:
     assert r.data["sessions"][0]["desktop"] is True
 
 
-# ---------- EG-FORGE probe ----------
+# ---------- home server probe ----------
 
 GOOD = (
     '{"proxy":"healthy","restarts":0,"ctrl":"active","backup":"success","backup_at":"2026-12-10T03:07",'
@@ -207,9 +207,9 @@ def test_forge_check_with_fake_ssh(ctx: Context, make_tool: ToolMaker, isolated:
     assert not r.ok and r.error == "ssh to forge-test is not set up on this computer"
     assert len(r.data["rows"]) == 1 and r.data["rows_at"]
     make_tool("ssh", "sys.stderr.write('Connection timed out during banner exchange'); sys.exit(255)")
-    assert forge_ssh.check(ctx).error == "EG-FORGE did not answer ssh in time (busy or off)"
+    assert forge_ssh.check(ctx).error == "Test server did not answer ssh in time (busy or off)"
     make_tool("ssh", "print('nothing useful')")
-    assert forge_ssh.check(ctx).error == "EG-FORGE answered with something unexpected"
+    assert forge_ssh.check(ctx).error == "Test server answered with something unexpected"
 
 
 def test_ssh_missing(ctx: Context) -> None:

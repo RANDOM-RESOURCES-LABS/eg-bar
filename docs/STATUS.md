@@ -1,5 +1,20 @@
 # EG Bar 2 status
 
+## HANDOFF 2026-12-11 (v2.0.7): server named and checked from Settings; panel still under the mouse; README
+- **State:** v2.0.7 committed, pushed and tagged; installed on this Mac with `install.sh --local`, the only copy.
+  v2.0.6 was tagged but not published (its smoke run expected sections on a clean machine; now it checks a status
+  was built). The owner's local `config.toml` got `forge.name = "EG-FORGE"` and their seven check names (backups
+  `config.toml.bak-*` beside it), so their screen is unchanged.
+- **Built:** `forge.name` (default "Home server") used on every screen; health check names are settings, quoted and
+  pattern-checked before the ssh command, empty = not checked; no EG-FORGE / EG CTRL / service names left in
+  `src`, `packaging`, `scripts` or workflows (checked with git grep). Panel: no redraw without a change, background
+  updates wait for the mouse to leave (the reported "disappearing while hovering": every 5 s tick rebuilt the whole
+  panel under the cursor). README (install, first start, what is read, home server setup, own harness, settings and
+  files, CLI, build/release), CHANGELOG, panel screenshots from test data (`docs/images/`), GitHub description.
+- **Checked:** gates clean; pytest 134 passed (new: server name, probe quoting and refusing unsafe values, empty
+  checks, Settings refusing unsafe names, hover wait / no-change skip / forced redraw). Generated probe passes
+  `bash -n` and `sh -n`; the empty probe gives valid JSON. Not run against the real server (it was off).
+
 ## HANDOFF 2026-12-11 (v2.0.6): nothing personal built in; one EG Bar on the computer
 - **State:** v2.0.6 committed, pushed and tagged; installed on this Mac with `install.sh --local` (the build moved
   out of `dist/`), the only copy, running from LaunchAgent `com.eg.egbar`.

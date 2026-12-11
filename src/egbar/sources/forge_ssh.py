@@ -1,5 +1,6 @@
-"""EG-FORGE health: the old EG Bar's read-only ssh probe (standing approval D9). One round trip reads the proxy
-container, EG CTRL, backups, disk, RAM, containers, the Cohere month count and the proxy's recent usage log.
+"""Home server health: a read-only ssh probe. One round trip reads disk, free memory and running containers, and
+whatever the owner named in Settings: the AI proxy container (health, restarts, its usage log and Cohere month
+count), a control panel service, a backup service and a backup copy service. Nothing about any server is built in.
 
 Nothing here changes anything on the server: every command in PROBE only reads."""
 
@@ -7,36 +8,52 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from typing import Any
 
 from egbar import procs
-from egbar.config import app_dir
+from egbar.config import Forge, app_dir, check_value, server_name
 from egbar.model import SourceResult
 from egbar.sources import Context
 from egbar.sources.usage_log import parse_rows
 
 TIMEOUT = 20.0
 PROBE = r"""
-h=$(docker inspect -f '{{if eq .State.Status "running"}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} {{.RestartCount}}' ai-proxy-litellm 2>/dev/null || echo missing 0)
-c=$(systemctl is-active eg-ctrl 2>/dev/null); [ "$c" = active ] && ! curl -s -m 3 -o /dev/null http://127.0.0.1:8765/healthz && c="not answering"
-b=$(systemctl show chronos-backup.service -p Result --value 2>/dev/null)
-bt=$(journalctl -u chronos-backup --no-pager -o short-iso -g "backup ok" -n 1 2>/dev/null | awk 'NR==1{print substr($1,1,16)}')
-m=$(systemctl show eg-forge-mirror.service -p Result --value 2>/dev/null)
+h="none 0"; [ -n "$PC" ] && h=$(docker inspect -f '{{if eq .State.Status "running"}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} {{.RestartCount}}' "$PC" 2>/dev/null || echo missing 0)
+c=""; if [ -n "$CS" ]; then c=$(systemctl is-active "$CS" 2>/dev/null); [ "$c" = active ] && [ -n "$CH" ] && ! curl -s -m 3 -o /dev/null "$CH" && c="not answering"; fi
+b=""; bt=""; if [ -n "$BS" ]; then b=$(systemctl show "$BS" -p Result --value 2>/dev/null); bt=$(date -d "$(systemctl show "$BS" -p ExecMainExitTimestamp --value 2>/dev/null)" +%Y-%m-%dT%H:%M 2>/dev/null); fi
+m=""; [ -n "$MS" ] && m=$(systemctl show "$MS" -p Result --value 2>/dev/null)
 d=$(df --output=pcent / | tail -1 | tr -dc 0-9)
 r=$(awk '/MemAvailable/{printf "%.1f", $2/1048576}' /proc/meminfo)
-n=$(docker ps -q | wc -l)
-co=$(docker exec ai-proxy-litellm python3 -c 'import json,time
+n=$(docker ps -q 2>/dev/null | wc -l)
+co=""; [ -n "$PC" ] && [ -n "$PL" ] && co=$(docker exec "$PC" python3 -c 'import json,sys,time
 t=time.localtime(); ms=time.mktime((t.tm_year,t.tm_mon,1,0,0,0,0,0,-1)); n=0
-for l in open("/data/usage.jsonl"):
+for l in open(sys.argv[1]):
     if "cohere" in l:
         try: r=json.loads(l)
         except ValueError: continue
         n+=r.get("provider")=="cohere" and r.get("ts",0)>=ms and not r.get("cache")
-print(n)' 2>/dev/null)
+print(n)' "$PL" 2>/dev/null)
 echo "{\"proxy\":\"${h% *}\",\"restarts\":${h#* },\"ctrl\":\"$c\",\"backup\":\"$b\",\"backup_at\":\"$bt\",\"mirror\":\"$m\",\"disk\":${d:-0},\"ram_gb\":${r:-0},\"running\":$n,\"cohere_month\":${co:-null}}"
 echo ---
-docker exec ai-proxy-litellm tail -n 3000 /data/usage.jsonl 2>/dev/null
-"""  # noqa: E501 (shell kept as in the old EG Bar)
+[ -n "$PC" ] && [ -n "$PL" ] && docker exec "$PC" tail -n 3000 "$PL" 2>/dev/null
+"""  # noqa: E501
+PROBE_VARS = (  # shell variable -> Forge field; values are checked (config.CHECK_FIELDS) and quoted before use
+    ("PC", "proxy_container"),
+    ("PL", "proxy_log"),
+    ("CS", "panel_service"),
+    ("CH", "panel_health"),
+    ("BS", "backup_service"),
+    ("MS", "copy_service"),
+)
+
+
+def probe_script(forge: Forge) -> str:
+    """The read-only probe with the owner's own names set at the top. A value that is not a plain name, path or
+    address never reaches the server (it counts as not set)."""
+    head = " ".join(f"{var}={shlex.quote(check_value(field, getattr(forge, field)))};" for var, field in PROBE_VARS)
+    return head + "\n" + PROBE.lstrip("\n")
+
 
 FIELDS: dict[str, type | tuple[type, ...]] = {
     "proxy": str,
@@ -86,9 +103,10 @@ def _cached_rows() -> tuple[list[dict[str, Any]], float | None]:
 
 def check(ctx: Context) -> SourceResult:
     host = ctx.config.forge.ssh_host
+    name = server_name(ctx.config)
     if not host:  # not set up in Settings: nothing to check, and nothing wrong
         return SourceResult("forge", True, {"set_up": False, "info": None, "rows": []})
-    argv = ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, PROBE]
+    argv = ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, probe_script(ctx.config.forge)]
     try:
         r = procs.run(argv, timeout=TIMEOUT)
     except procs.ToolMissing:
@@ -97,7 +115,7 @@ def check(ctx: Context) -> SourceResult:
     except procs.ToolTimeout:
         rows, at = _cached_rows()
         return SourceResult.fail(
-            "forge", f"EG-FORGE did not answer its health check in {TIMEOUT:g} s", rows=rows, rows_at=at
+            "forge", f"{name} did not answer its health check in {TIMEOUT:g} s", rows=rows, rows_at=at
         )
     if r.code != 0:
         rows, at = _cached_rows()
@@ -107,14 +125,14 @@ def check(ctx: Context) -> SourceResult:
         elif "permission denied" in err:
             reason = f"ssh key for {host} was refused"
         elif "timed out" in err:
-            reason = "EG-FORGE did not answer ssh in time (busy or off)"
+            reason = f"{name} did not answer ssh in time (busy or off)"
         else:
-            reason = "EG-FORGE is off or unreachable"
+            reason = f"{name} is off or unreachable"
         return SourceResult.fail("forge", reason, rows=rows, rows_at=at)
     info, log = parse(r.out)
     if info is None:
         rows, at = _cached_rows()
-        return SourceResult.fail("forge", "EG-FORGE answered with something unexpected", rows=rows, rows_at=at)
+        return SourceResult.fail("forge", f"{name} answered with something unexpected", rows=rows, rows_at=at)
     rows = parse_rows(log)
     if log.strip():
         try:

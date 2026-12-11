@@ -36,6 +36,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
   mkdir -p "$NEW"
   if [ "$SRC" = "local" ]; then
     mv "$HERE/dist/EG Bar.app" "$NEW/EG Bar.app"  # moved, not copied: no second EG Bar left in dist/
+    rm -rf "$HERE/dist/egbar"  # the unbundled build the app was made from: another runnable copy
   else
     ditto -x -k "$SRC" "$NEW"
   fi

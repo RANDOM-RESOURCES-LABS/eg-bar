@@ -1,4 +1,4 @@
-"""Wake-on-LAN magic packet (standard library only), replaces calling EG-FORGE/eg-forge-wol.py."""
+"""Wake-on-LAN magic packet (standard library only) for the home server."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ MAC = re.compile(r"^[0-9a-fA-F]{12}$")
 def magic_packet(mac: str) -> bytes:
     hexmac = mac.replace(":", "").replace("-", "")
     if not MAC.match(hexmac):
-        raise ValueError("EG-FORGE MAC address in Settings looks wrong")
+        raise ValueError("The home server's network card (MAC) address in Settings looks wrong")
     return bytes.fromhex("ff" * 6 + hexmac * 16)
 
 

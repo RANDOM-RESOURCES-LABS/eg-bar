@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from egbar import items, money
-from egbar.config import Config
+from egbar.config import Config, check_value, server_name
 from egbar.model import (
     Action,
     Event,
@@ -237,6 +237,7 @@ class Builder:
         self.now = now
         self.problems: list[Problem] = []
         self.notices: list[Notice] = []
+        self.server = server_name(cfg)  # what the screens call the home server
 
     def get(self, name: str) -> SourceResult:
         return self.r.get(name) or SourceResult.fail(name, "not checked yet")
@@ -250,7 +251,7 @@ class Builder:
 
     def found_now(self) -> set[str]:
         """Items seen in this check. A source that answered with an error counts too: the thing is there but failing
-        (EG-FORGE off, a crashed check), and that must show. Plain absence (not installed, no key, never used) does
+        (the server off, a crashed check), and that must show. Plain absence (not installed, no key, never used) does
         not."""
 
         def there(name: str, present: bool) -> bool:
@@ -317,7 +318,7 @@ class Builder:
 
     def item_views(self) -> list[ItemView]:
         found = self.found()
-        rows = [(i.key, i.name, i.section, i.about) for i in items.ITEMS]
+        rows = [(i.key, self.server if i.key == "forge" else i.name, i.section, i.about) for i in items.ITEMS]
         custom = {h.program for h in self.cfg.harnesses}
         for tool in self.clis():
             key = items.cli_key(tool["program"])
@@ -355,20 +356,20 @@ class Builder:
         if info is None and http_ok and miss < 3:
             grace = True  # serving but the check was slow (e.g. just booted): alert only if it lasts 3 checks
         elif info is None:
-            fix = "Use Wake EG-FORGE below; if it stays off, check its power."
+            fix = "Use Wake server below; if it stays off, check its power."
             if not self.tailscale_on():
                 fix += " Away from home? Turn Tailscale on (it is off on this computer)."
-            text = f.error if f.error.startswith("EG-FORGE") else f"EG-FORGE check failed: {f.error}"
+            text = f.error if f.error.startswith(self.server) else f"{self.server} check failed: {f.error}"
             self.problems.append(Problem(text, fix))
         else:
-            host = self.cfg.forge.ssh_host
-            if info["proxy"] != "healthy":
+            fg = self.cfg.forge
+            host = fg.ssh_host
+            pc = check_value("proxy_container", fg.proxy_container)
+            if pc and info["proxy"] != "healthy":
+                folder = check_value("proxy_dir", fg.proxy_dir)
+                start = f"cd {folder} && docker compose up -d && " if folder else ""
                 self.problems.append(
-                    Problem(
-                        f"AI proxy is {info['proxy']}",
-                        f"ssh {host} 'cd /opt/stacks/ai-proxy && docker compose up -d && "
-                        "docker logs --tail 30 ai-proxy-litellm'",
-                    )
+                    Problem(f"AI proxy is {info['proxy']}", f"ssh {host} '{start}docker logs --tail 30 {pc}'")
                 )
             with self.state.lock:
                 prev = self.state.get("restarts")
@@ -377,26 +378,24 @@ class Builder:
                     self.state.set("restarts", info["restarts"])
                     self.state.set("restarts_seen", f.checked_at)
                 before = self.state.get("restarts_prev")
-            if isinstance(before, int) and info["restarts"] > before:
+            if pc and isinstance(before, int) and info["restarts"] > before:
+                self.problems.append(
+                    Problem("AI proxy restarted since the last check", f"ssh {host} 'docker logs --tail 50 {pc}'")
+                )
+            cs = check_value("panel_service", fg.panel_service)
+            if cs and info["ctrl"] != "active":
                 self.problems.append(
                     Problem(
-                        "AI proxy restarted since the last check",
-                        f"ssh {host} 'docker logs --tail 50 ai-proxy-litellm'",
+                        f"Control panel is {info['ctrl'] or 'unknown'}",
+                        f"ssh {host} 'sudo systemctl restart {cs}; journalctl -u {cs} -n 30 --no-pager'",
                     )
                 )
-            if info["ctrl"] != "active":
+            bs = check_value("backup_service", fg.backup_service)
+            ms = check_value("copy_service", fg.copy_service)
+            if bs and (info["backup"] != "success" or (ms and info["mirror"] != "success")):
+                units = f"-u {bs}" + (f" -u {ms}" if ms else "")
                 self.problems.append(
-                    Problem(
-                        f"EG CTRL is {info['ctrl'] or 'unknown'}",
-                        f"ssh {host} 'sudo systemctl restart eg-ctrl; journalctl -u eg-ctrl -n 30 --no-pager'",
-                    )
-                )
-            if info["backup"] != "success" or info["mirror"] != "success":
-                self.problems.append(
-                    Problem(
-                        "Last backup or USB mirror failed",
-                        f"ssh {host} 'journalctl -u chronos-backup -u eg-forge-mirror -n 40 --no-pager'",
-                    )
+                    Problem("Last backup or backup copy failed", f"ssh {host} 'journalctl {units} -n 40 --no-pager'")
                 )
             if info["disk"] >= th.disk_bad:
                 self.problems.append(
@@ -489,7 +488,7 @@ class Builder:
     def best_now(self) -> Line:
         fm = self.fm()
         if self.forge_info() is None and not self.http_ok():
-            best = "DeepSeek Flash (EG-FORGE proxy unreachable)"
+            best = f"DeepSeek Flash ({self.server} proxy unreachable)"
         elif not self.http_ok():
             best = "DeepSeek Flash (this computer cannot reach the proxy)"
         elif fm["nv_busy_5m"]:
@@ -511,9 +510,9 @@ class Builder:
             at = f.data.get("rows_at")
             if at:
                 when = time.strftime("%H:%M", time.localtime(at))
-                note = f"EG-FORGE unreachable: server calls are from the last copy ({when})"
+                note = f"{self.server} unreachable: server calls are from the last copy ({when})"
             else:
-                note = "EG-FORGE unreachable: only this computer's log is counted"
+                note = f"{self.server} unreachable: only this computer's log is counted"
         return rows, note
 
     def fm(self) -> dict[str, Any]:
@@ -837,19 +836,20 @@ class Builder:
                 )
 
         n_deck = len(lines)
-        ctrl = Action("url", self.cfg.forge.ctrl_url, label="EG CTRL") if self.cfg.forge.ctrl_url else None
+        ctrl = Action("url", self.cfg.forge.ctrl_url, label="Control panel") if self.cfg.forge.ctrl_url else None
+        n = self.server
         if not self.cfg.forge.ssh_host:
             lines.append(
-                Line("EG-FORGE: not set up", "quiet", "Add its ssh name and addresses in Settings > EG-FORGE.", ctrl)
+                Line(f"{n}: not set up", "quiet", "Add its ssh name and addresses in Settings > Home server.", ctrl)
             )
         elif forge_up:
-            lines.append(Line("EG-FORGE: reachable", "good", "Read-only health check over ssh every minute.", ctrl))
+            lines.append(Line(f"{n}: reachable", "good", "Read-only health check over ssh every minute.", ctrl))
         elif grace:
-            lines.append(Line("EG-FORGE: slow to answer, proxy serving", "warn", action=ctrl))
+            lines.append(Line(f"{n}: slow to answer, proxy serving", "warn", action=ctrl))
         else:
             f = self.get("forge")
-            reason = (f.error or "unknown").removeprefix("EG-FORGE ")
-            lines.append(Line(f"EG-FORGE: {reason}", "bad" if f.error != "not checked yet" else "quiet", action=ctrl))
+            reason = (f.error or "unknown").removeprefix(f"{n} ")
+            lines.append(Line(f"{n}: {reason}", "bad" if f.error != "not checked yet" else "quiet", action=ctrl))
         keys = (
             ["claude_code"] * n_claude
             + ["opencode"] * (n_opencode - n_claude)
@@ -891,7 +891,7 @@ class Builder:
         f = self.get("forge")
         info = self.forge_info()
         if not self.cfg.forge.ssh_host:
-            lines = [Line("Not set up", "quiet", "Add its ssh name and addresses in Settings > EG-FORGE.")]
+            lines = [Line("Not set up", "quiet", "Add its ssh name and addresses in Settings > Home server.")]
         elif grace:
             lines = [
                 Line(
@@ -901,35 +901,51 @@ class Builder:
                 )
             ]
         elif info is None:
-            reason = (f.error or "unknown").removeprefix("EG-FORGE ")
+            reason = (f.error or "unknown").removeprefix(f"{self.server} ")
             checked = f.error != "not checked yet"
             lines = [Line(f"No health data: {reason}" if checked else "Not checked yet", "bad" if checked else "quiet")]
         else:
-            backups_ok = info["backup"] == info["mirror"] == "success"
-            lines = [
-                Line(f"AI proxy: {info['proxy']} (restarts {info['restarts']})", ok_level(info["proxy"] == "healthy")),
-                Line(f"EG CTRL: {info['ctrl']}", ok_level(info["ctrl"] == "active")),
-                Line(
-                    "Backups: ok" if backups_ok else "Backups: failed",
-                    ok_level(backups_ok),
-                    f"Chronos backup {info['backup']} "
-                    f"(last good {(info['backup_at'] or 'unknown').replace('T', ' ')}) · "
-                    f"USB mirror {info['mirror']}",
-                ),
+            fg = self.cfg.forge
+            lines = []  # only what the owner named in Settings is checked, so only that shows
+            if check_value("proxy_container", fg.proxy_container):
+                lines.append(
+                    Line(
+                        f"AI proxy: {info['proxy']} (restarts {info['restarts']})", ok_level(info["proxy"] == "healthy")
+                    )
+                )
+            if check_value("panel_service", fg.panel_service):
+                lines.append(Line(f"Control panel: {info['ctrl']}", ok_level(info["ctrl"] == "active")))
+            if check_value("backup_service", fg.backup_service):
+                copy = bool(check_value("copy_service", fg.copy_service))
+                backups_ok = info["backup"] == "success" and (not copy or info["mirror"] == "success")
+                lines.append(
+                    Line(
+                        "Backups: ok" if backups_ok else "Backups: failed",
+                        ok_level(backups_ok),
+                        f"Backup {info['backup'] or 'unknown'} "
+                        f"(last run {(info['backup_at'] or 'unknown').replace('T', ' ')})"
+                        + (f" · copy {info['mirror'] or 'unknown'}" if copy else ""),
+                    )
+                )
+            lines.append(
                 Line(
                     f"{plural(info['running'], 'container')} running · disk {info['disk']}% · {info['ram_gb']} GB free"
-                ),
-            ]
-        return Section("forge", "EG-FORGE", tag("forge", lines))
+                )
+            )
+        return Section("forge", self.server, tag("forge", lines))
 
     def this_computer(self) -> Section:
         t = self.get("tailscale")
         if not t.ok:
             line = Line(f"Tailscale: unknown ({t.error})", "quiet")
         elif t.data["state"] == "on":
-            line = Line("Tailscale: on", "good", f"On ({t.data.get('address')}): EG-FORGE reachable from anywhere.")
+            line = Line(
+                "Tailscale: on", "good", f"On ({t.data.get('address')}): {self.server} reachable from anywhere."
+            )
         elif t.data["state"] == "off":
-            line = Line("Tailscale: off", "warn", "Off: EG-FORGE and the free models only work on the home network.")
+            line = Line(
+                "Tailscale: off", "warn", f"Off: {self.server} and the free models only work on the home network."
+            )
         else:
             line = Line("Tailscale: not installed", "quiet")
         return Section("this_computer", "This computer", tag("tailscale", [line]))
@@ -985,7 +1001,7 @@ def put_off(state: State, key: str, now: float | None = None) -> None:
 
 
 def _problem_item(p: Problem) -> str:
-    """Every problem from find_problems is about EG-FORGE, except this computer not reaching the proxy."""
+    """Every problem from find_problems is about the home server, except this computer not reaching the proxy."""
     return "proxy" if p.text.startswith("Proxy is up on the server") else "forge"
 
 
@@ -1051,12 +1067,12 @@ def build(results: dict[str, SourceResult], state: State, cfg: Config, now: floa
         links=[
             link
             for link in (
-                Link("Open EG CTRL", f.ctrl_url),
-                Link("Open Cockpit", f.cockpit_url),
+                Link("Open control panel", f.ctrl_url),
+                Link("Open admin page", f.cockpit_url),
                 Link("DeepSeek top-up", TOP_UP),
                 Link("NVIDIA limits", "https://build.nvidia.com"),
             )
-            if link.url  # EG-FORGE links only once set up in Settings
+            if link.url  # server links only once set up in Settings
         ],
         update=update,
         notices=notices,

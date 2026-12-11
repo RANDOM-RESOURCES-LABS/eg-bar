@@ -18,7 +18,7 @@ from egbar.state import State
 from egbar.ui import settings as settings_ui
 from egbar.ui.panel import Panel
 from egbar.ui.setup import SetupDialog
-from tests.conftest import forge_cfg, healthy_results, ok
+from tests.conftest import forge_cfg, forge_info, healthy_results, ok
 
 
 def with_tool(installed: bool = True, running: int = 0, program: str = "random", custom: bool = True):
@@ -106,7 +106,7 @@ def test_found_is_remembered_when_a_tool_goes_away(state: State) -> None:
 
 def test_a_failing_source_counts_as_found_so_its_trouble_shows(state: State) -> None:
     r = healthy_results()
-    r["forge"] = SourceResult.fail("forge", "EG-FORGE is off or unreachable", rows=[])
+    r["forge"] = SourceResult.fail("forge", "Test server is off or unreachable", rows=[])
     r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)
     s = rules.build(r, state, done())
     assert view(s, "forge").found and s.problems
@@ -114,13 +114,13 @@ def test_a_failing_source_counts_as_found_so_its_trouble_shows(state: State) -> 
 
 def test_hidden_item_hides_its_problem_and_event(state: State) -> None:
     r = healthy_results()
-    r["forge"] = SourceResult.fail("forge", "EG-FORGE is off or unreachable", rows=[])
+    r["forge"] = SourceResult.fail("forge", "Test server is off or unreachable", rows=[])
     r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)
     cfg = done()
     cfg.show["forge"] = False
     s = rules.build(r, state, cfg)
     assert s.problems == [] and s.level != "bad" and s.events == []
-    assert not any(t.startswith("EG-FORGE") for t in lines(s))
+    assert not any(t.startswith("Test server") for t in lines(s))
 
 
 def test_title_follows_what_shows(state: State) -> None:
@@ -262,7 +262,21 @@ def test_a_click_on_the_header_does_not_detach(qtbot, state: State) -> None:
 def test_shipped_defaults_hold_nothing_personal() -> None:
     from dataclasses import asdict
 
-    assert all(v == "" for v in asdict(Config().forge).values())
+    f = asdict(Config().forge)
+    assert f.pop("name") == "Home server" and all(v == "" for v in f.values())
+
+
+def test_the_server_is_called_by_its_name_from_settings(state: State) -> None:
+    r = healthy_results()
+    r["forge"] = SourceResult.fail("forge", "Test server is off or unreachable", rows=[])
+    r["proxy_routes"] = ok(
+        "proxy_routes", routes=[{"name": "tunnel", "addr": "x", "up": False, "ms": None, "error": "x"}]
+    )
+    s = rules.build(r, state, done())
+    assert s.problems[0].text == "Test server is off or unreachable"
+    assert [x.title for x in s.sections if x.key == "forge"] == ["Test server"]
+    assert view(s, "forge").name == "Test server"
+    assert "Wake server" in s.problems[0].fix
 
 
 def test_without_eg_forge_its_parts_stay_out_of_sight(state: State) -> None:
@@ -274,7 +288,7 @@ def test_without_eg_forge_its_parts_stay_out_of_sight(state: State) -> None:
     assert s.problems == [] and s.level != "bad"
     for key in ("forge", "proxy", "local_models"):
         assert not view(s, key).found
-    assert not any(t.startswith(("EG-FORGE", "AI proxy", "Best now", "Local models")) for t in lines(s))
+    assert not any(t.startswith(("Test server", "AI proxy", "Best now", "Local models")) for t in lines(s))
     assert [link.label for link in s.links] == ["DeepSeek top-up", "NVIDIA limits"]
     assert not s.title.startswith("NV") and "NV" not in s.title  # no proxy: no NVIDIA count in the menu bar
 
@@ -313,3 +327,61 @@ def test_source_run_removes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(updater, "frozen", lambda: False)
     assert updater.installed_root() is None and not updater.remove_previous()
+
+
+# ---------- the panel stays still under the mouse ----------
+def test_panel_waits_while_hovered_and_skips_unchanged(qtbot, state: State, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from PySide6.QtCore import QEvent
+
+    panel = Panel(popup=True)
+    qtbot.addWidget(panel)
+    first = rules.build(healthy_results(), state, forge_cfg())
+    panel.set_status(first, stale=False, busy=False, force=True)
+    panel.show()
+    shown = panel.content
+    panel.set_status(replace(first, ts=first.ts + 1), stale=False, busy=False)  # same screen, later second
+    assert panel.content is shown and not panel._pending
+    monkeypatch.setattr(panel, "_mouse_inside", lambda: True)
+    changed = replace(first, title="C 99% · NV 5")
+    panel.set_status(changed, stale=False, busy=False)
+    assert panel.content is shown and panel._pending  # waits: nothing moves under the cursor
+    panel.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert panel.content is not shown and not panel._pending
+    again = panel.content
+    panel.set_status(replace(changed, title="C 1% · NV 5"), stale=False, busy=False, force=True)
+    assert panel.content is not again  # the owner asked (Refresh, a choice): shows at once
+
+
+# ---------- the server check: only what the owner named, never anything unsafe ----------
+def test_probe_gets_the_owners_names_quoted() -> None:
+    from egbar.sources import forge_ssh
+
+    f = forge_cfg().forge
+    head = forge_ssh.probe_script(f).splitlines()[0]
+    assert "PC=proxy-test;" in head and "BS=backup-test;" in head and "CH=http://127.0.0.1:9000/health;" in head
+    f.panel_service = "x; rm -rf /"  # never reaches the server
+    f.proxy_log = "../../etc/passwd"
+    head = forge_ssh.probe_script(f).splitlines()[0]
+    assert "CS='';" in head and "PL='';" in head and "rm -rf" not in head
+
+
+def test_empty_checks_show_only_disk_and_memory(state: State) -> None:
+    cfg = done()
+    for name in ("proxy_container", "panel_service", "backup_service", "copy_service"):
+        setattr(cfg.forge, name, "")
+    info = forge_info(proxy="none", ctrl="", backup="", mirror="")
+    r = healthy_results()
+    r["forge"] = ok("forge", info=info, rows=[], rows_at=None)
+    s = rules.build(r, state, cfg)
+    forge = next(x for x in s.sections if x.key == "forge")
+    assert [ln.text.split(":")[0] for ln in forge.lines] == ["12 containers running · disk 22% · 5.0 GB free"]
+    assert s.problems == []
+
+
+def test_settings_refuse_unsafe_check_names() -> None:
+    c = forge_cfg()
+    assert settings_ui.validate(c) == ""
+    c.forge.backup_service = "backup; reboot"
+    assert "Backup service" in settings_ui.validate(c)

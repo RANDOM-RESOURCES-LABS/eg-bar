@@ -1,15 +1,16 @@
 """The panel under the menu bar / tray icon: old EG Bar layout plus Proxies and Harnesses.
 
-Header + Refresh; Needs you (fix with Copy or Open, Wake EG-FORGE when it is off); Heads up (low balances:
+Header + Refresh; Needs you (fix with Copy or Open, Wake server when it is off); Heads up (low balances:
 slim strips, × to dismiss); sections of LineRows; recent
 events (folded); quick actions; footer with Updated time, Settings and Quit. Text only (no rich text from data)."""
 
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QAction, QFont, QGuiApplication, QHideEvent, QKeyEvent, QMouseEvent
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QCursor, QFont, QGuiApplication, QHideEvent, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -77,6 +78,12 @@ class Panel(QWidget):
         self.opened: set[str] = set()
         self.events_open = False
         self.detached = False  # dragged off the menu bar: a small window that stays open
+        self._shown_key: tuple[object, ...] | None = None  # what the screen shows now
+        self._pending = False  # an update waiting for the mouse to leave
+        self._waited = 0
+        self._flush = QTimer(self)
+        self._flush.setInterval(1000)
+        self._flush.timeout.connect(self._flush_if_left)
         self._grab: QPoint | None = None  # where in the panel the drag started
         self._start = QPoint()
         self._moved = False
@@ -94,14 +101,55 @@ class Panel(QWidget):
         self.rebuild()
 
     # ---- state in ----
-    def set_status(self, status: Status | None, stale: bool, busy: bool, error: str = "") -> None:
+    def set_status(self, status: Status | None, stale: bool, busy: bool, error: str = "", force: bool = False) -> None:
+        """New data in. Nothing is redrawn when nothing on screen would change, and while the mouse is over the open
+        panel a background update waits until it leaves (so the panel never jumps or flickers under the cursor).
+        `force`: the owner just asked for this (Refresh, a choice, Dismiss), so it shows at once."""
+        key = self._key(status, stale, busy, error)
+        if key == self._shown_key and not force:
+            return
         self.status, self.stale, self.busy, self.error = status, stale, busy, error
+        if not force and self.popup and self.isVisible() and self._mouse_inside():
+            self._pending = True
+            self._flush.start()
+            return
+        self._redraw()
+
+    @staticmethod
+    def _key(status: Status | None, stale: bool, busy: bool, error: str) -> tuple[object, ...]:
+        """What the screen shows: the status without its timestamp, plus the minute in the footer."""
+        if status is None:
+            return (None, stale, busy, error)
+        return (replace(status, ts=0), time.strftime("%H:%M", time.localtime(status.ts)), stale, busy, error)
+
+    def _mouse_inside(self) -> bool:
+        return self.frameGeometry().contains(QCursor.pos())
+
+    def _redraw(self) -> None:
+        self._pending = False
+        self._flush.stop()
+        self._shown_key = self._key(self.status, self.stale, self.busy, self.error)
         self.rebuild()
+
+    def _flush_if_left(self) -> None:
+        """A waiting update shows once the mouse is gone (checked every second; at most a minute late)."""
+        if not self._pending:
+            self._flush.stop()
+            return
+        self._waited += 1
+        if not self.isVisible() or not self._mouse_inside() or self._waited >= 60:
+            self._waited = 0
+            self._redraw()
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._pending:
+            self._redraw()
+        super().leaveEvent(event)
 
     def set_busy(self, busy: bool) -> None:
         if busy != self.busy:
             self.busy = busy
-            self.rebuild()
+            self._redraw()
 
     # ---- drawing ----
     def theme(self) -> themes.Theme:
@@ -332,7 +380,7 @@ class Panel(QWidget):
             else:
                 v.addWidget(_label(p.fix, f"color:{t.secondary}; font-size:12px;", wrap=True))
         if not s.forge_up:
-            w = QPushButton("Wake EG-FORGE")
+            w = QPushButton("Wake server")
             w.setObjectName("accent")
             w.setCursor(Qt.CursorShape.PointingHandCursor)
             w.clicked.connect(self.wake_requested.emit)

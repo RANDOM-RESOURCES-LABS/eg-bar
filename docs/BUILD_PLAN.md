@@ -167,6 +167,13 @@ Missing key → that line says "key missing" with where to put it (clipboard met
   links) is empty by default; the owner's values live only in their own `config.toml`. Until set, the proxy routes,
   local models, EG-FORGE health and wake stay out of sight (not found), EG-FORGE links are left out of Links, the
   title has no NV count, and Settings accepts the fields empty (filled ones must be usable).
+- **Server named and checked from Settings** (owner, 2026-12-11): the screens call it by `forge.name` (default
+  "Home server"); the health probe gets the owner's container/service names and health address as shell variables
+  (`forge_ssh.probe_script`: each value must match a plain name/path/address pattern, `config.CHECK_FIELDS`, and is
+  `shlex.quote`d; anything else counts as not set). Empty checks are skipped and their lines and problems do not show.
+  Links are "Control panel" and "Admin page". Nothing about the owner's server is in the code.
+- **Panel stays still under the mouse**: no redraw when nothing on screen changed; a background update waits until
+  the mouse leaves (at most a minute); Refresh, choices and Dismiss redraw at once.
 - **Settings**: start at login, what shows (per item, "not found yet" marked), your harnesses, intervals,
   thresholds (DeepSeek low, NVIDIA/min, plan %), EG-FORGE host/IP/MAC, ssh host alias. Plain words, standard labels.
   `config.toml` version 2: a v1 section that was off turns its items off.

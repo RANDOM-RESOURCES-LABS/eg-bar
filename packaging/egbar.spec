@@ -70,6 +70,6 @@ if MAC:
             "LSMinimumSystemVersion": "14.0",
             "LSUIElement": True,
             "NSHighResolutionCapable": True,
-            "NSLocalNetworkUsageDescription": "EG Bar checks EG-FORGE on your home network (read-only).",
+            "NSLocalNetworkUsageDescription": "EG Bar checks your home server on your network (read-only).",
         },
     )

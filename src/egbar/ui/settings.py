@@ -1,5 +1,5 @@
 """Settings window: start at login, what shows (one switch per item), your own harnesses, alert levels, how often
-each part is checked, EG-FORGE address. Plain words, standard buttons (Save / Cancel). Saved to config.toml
+each part is checked, the home server's address. Plain words, standard buttons (Save / Cancel). Saved to config.toml
 atomically."""
 
 from __future__ import annotations
@@ -28,13 +28,13 @@ from PySide6.QtWidgets import (
 )
 
 from egbar import items, platform
-from egbar.config import Config, Harness
+from egbar.config import CHECK_FIELDS, Config, Harness, check_value
 from egbar.model import ItemView
 
 INTERVAL_NAMES = {
     "proxy_routes": "Proxy routes",
     "local_models": "Local model server",
-    "forge": "EG-FORGE health",
+    "forge": "Home server health",
     "usage_log": "Usage log on this computer",
     "claude_plan": "Claude plan",
     "claude_sessions": "Claude Code sessions",
@@ -47,6 +47,7 @@ INTERVAL_NAMES = {
     "update_check": "Update check",
 }
 FORGE_NAMES = {
+    "name": "Name shown",
     "ssh_host": "ssh name",
     "lan_ip": "Home network address",
     "tailscale_ip": "Tailscale address",
@@ -54,10 +55,18 @@ FORGE_NAMES = {
     "broadcast": "Wake-on-LAN broadcast address",
     "proxy_tunnel": "Proxy tunnel (host:port)",
     "models_tunnel": "Local models tunnel (host:port)",
-    "ctrl_url": "EG CTRL link",
-    "cockpit_url": "Cockpit link",
+    "ctrl_url": "Control panel link",
+    "cockpit_url": "Admin page link",
+    "proxy_container": "AI proxy container (Docker)",
+    "proxy_log": "Its usage log, inside the container",
+    "proxy_dir": "Its compose folder (for the fix)",
+    "panel_service": "Control panel service (systemd)",
+    "panel_health": "Control panel health address",
+    "backup_service": "Backup service (systemd)",
+    "copy_service": "Backup copy service (systemd)",
 }
 FORGE_EXAMPLES = {  # neutral examples shown in the empty fields
+    "name": "Home server",
     "ssh_host": "myserver",
     "lan_ip": "192.168.1.20",
     "tailscale_ip": "100.64.0.20",
@@ -67,6 +76,13 @@ FORGE_EXAMPLES = {  # neutral examples shown in the empty fields
     "models_tunnel": "127.0.0.1:18080",
     "ctrl_url": "https://myserver.example",
     "cockpit_url": "https://myserver.local:9090",
+    "proxy_container": "ai-proxy",
+    "proxy_log": "/data/usage.jsonl",
+    "proxy_dir": "/opt/ai-proxy",
+    "panel_service": "my-panel",
+    "panel_health": "http://127.0.0.1:8080/health",
+    "backup_service": "backup",
+    "copy_service": "backup-copy",
 }
 HOSTPORT = re.compile(r"^[A-Za-z0-9.\-]+:\d{1,5}$")
 MAC = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
@@ -99,7 +115,9 @@ def validate(cfg: Config) -> str:
         if h.program in programs:
             return f"The program {h.program} is listed twice under Your harnesses."
         programs.add(h.program)
-    f = cfg.forge  # every EG-FORGE field may stay empty (not used); a filled one must be usable
+    f = cfg.forge  # every server field may stay empty (not used); a filled one must be usable
+    if len(f.name.strip()) > 30:
+        return "The server's name may be up to 30 letters."
     if f.ssh_host and not SSH_NAME.match(f.ssh_host):
         return "The ssh name may use letters, digits, dot, dash and underscore only."
     for name in ("lan_ip", "tailscale_ip", "broadcast"):
@@ -116,6 +134,11 @@ def validate(cfg: Config) -> str:
     for name in ("ctrl_url", "cockpit_url"):
         if getattr(f, name) and not getattr(f, name).startswith(("https://", "http://")):
             return f"{FORGE_NAMES[name]} must start with https://, or be empty."
+    for name in CHECK_FIELDS:
+        value = getattr(f, name)
+        if value and not check_value(name, value):
+            example = FORGE_EXAMPLES[name]
+            return f"{FORGE_NAMES[name]}: use a plain name, path or address like {example}, or leave it empty."
     return ""
 
 
@@ -202,9 +225,9 @@ class SettingsDialog(QDialog):
         self.plan_bad = self._spin(t.plan_bad, 1, 100, "%")
         fl.addRow("Claude plan red from", self.plan_bad)
         self.disk = self._spin(t.disk_bad, 1, 100, "%")
-        fl.addRow("EG-FORGE disk alert from", self.disk)
+        fl.addRow("Server disk alert from", self.disk)
         self.ram = QLineEdit(t.ram_low_gb)
-        fl.addRow("EG-FORGE low memory under (GB)", self.ram)
+        fl.addRow("Server low memory under (GB)", self.ram)
         self.cohere = self._spin(t.cohere_month, 1, 1_000_000)
         fl.addRow("Cohere calls a month", self.cohere)
         self.stale = self._spin(t.stale_after_s, 30, 3600, " s")
@@ -220,9 +243,12 @@ class SettingsDialog(QDialog):
             fl.addRow(INTERVAL_NAMES.get(f.name, f.name), sb)
         v.addWidget(g)
 
-        g = QGroupBox("EG-FORGE")
+        g = QGroupBox("Home server")
         fl = QFormLayout(g)
-        note = QLabel("Your home server. Leave these empty if you have none: its parts then stay out of sight.")
+        note = QLabel(
+            "Your home server. Leave these empty if you have none: its parts then stay out of sight. "
+            "The last seven say what its health check looks at; an empty one is not checked."
+        )
         note.setWordWrap(True)
         fl.addRow(note)
         self.forge: dict[str, QLineEdit] = {}

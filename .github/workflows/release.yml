@@ -40,12 +40,13 @@ jobs:
       - run: uv run pytest -q
       - run: uv run pyinstaller --noconfirm --clean packaging/egbar.spec
 
+      # a clean runner has nothing set up, so no sections show: the smoke run checks a status was built
       - name: macOS bundle, smoke run, zip
         if: runner.os == 'macOS'
         run: |
           codesign --force --deep --sign - "dist/EG Bar.app"
           "dist/EG Bar.app/Contents/MacOS/EGBar" --once > once.json
-          python3 -c "import json; d=json.load(open('once.json')); assert d['sections'], d"
+          python3 -c "import json; d=json.load(open('once.json')); assert d['title'] and d['items'], d"
           "dist/EG Bar.app/Contents/MacOS/EGBar" --snapshot snap.png
           test -s snap.png
           cd dist && ditto -c -k --sequesterRsrc --keepParent "EG Bar.app" "../${{ matrix.asset }}"
@@ -54,7 +55,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           dist/egbar/egbar --once > once.json
-          python3 -c "import json; d=json.load(open('once.json')); assert d['sections'], d"
+          python3 -c "import json; d=json.load(open('once.json')); assert d['title'] and d['items'], d"
           dist/egbar/egbar --snapshot snap.png
           test -s snap.png
           tar -C dist -czf "${{ matrix.asset }}" egbar
@@ -70,7 +71,7 @@ jobs:
             if ($p.ExitCode -ne 0) { throw "egbar $argList failed: $($p.ExitCode)" }
           }
           Smoke @("--once", "--out", "once.json")
-          python -c "import json; d=json.load(open('once.json')); assert d['sections'], d"
+          python -c "import json; d=json.load(open('once.json')); assert d['title'] and d['items'], d"
           Smoke @("--snapshot", "snap.png")
           if (-not (Test-Path snap.png)) { throw "no snapshot written" }
           $v = (uv run python -c "import egbar; print(egbar.__version__)").Trim()

@@ -1,3 +1,3 @@
-"""EG Bar: menu bar / tray status for the owner's AI setup. Read-only towards EG-FORGE."""
+"""EG Bar: menu bar / tray status for an AI setup. Read-only towards the home server."""
 
-__version__ = "2.0.6"
+__version__ = "2.0.7"

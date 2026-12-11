@@ -30,11 +30,11 @@ def test_healthy_has_no_problems_and_a_title(state: State) -> None:
 
 def test_forge_off_gives_one_problem_with_tailscale_hint(state: State) -> None:
     r = healthy_results()
-    r["forge"] = SourceResult.fail("forge", "EG-FORGE is off or unreachable", rows=[], rows_at=None)
+    r["forge"] = SourceResult.fail("forge", "Test server is off or unreachable", rows=[], rows_at=None)
     r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)
     r["tailscale"] = ok("tailscale", state="off")
     s = build(r, state)
-    assert texts(s) == ["EG-FORGE is off or unreachable"]
+    assert texts(s) == ["Test server is off or unreachable"]
     assert "Turn Tailscale on" in s.problems[0].fix
     assert not s.forge_up and s.level == "bad"
 
@@ -42,7 +42,7 @@ def test_forge_off_gives_one_problem_with_tailscale_hint(state: State) -> None:
 def test_slow_but_serving_grace_for_three_checks(state: State) -> None:
     for i in range(3):
         r = healthy_results()
-        r["forge"] = SourceResult.fail("forge", "EG-FORGE did not answer ssh in time (busy or off)", rows=[])
+        r["forge"] = SourceResult.fail("forge", "Test server did not answer ssh in time (busy or off)", rows=[])
         r["forge"].checked_at = 1000.0 + i  # a new check each time
         s = build(r, state)
         if i < 2:
@@ -50,13 +50,13 @@ def test_slow_but_serving_grace_for_three_checks(state: State) -> None:
             forge = next(x for x in s.sections if x.key == "forge")
             assert forge.lines[0].level == "warn"
         else:
-            assert texts(s) == ["EG-FORGE did not answer ssh in time (busy or off)"]
+            assert texts(s) == ["Test server did not answer ssh in time (busy or off)"]
 
 
 def test_grace_counts_checks_not_screen_updates(state: State) -> None:
     s = None
     r = healthy_results()
-    r["forge"] = SourceResult.fail("forge", "EG-FORGE did not answer ssh in time (busy or off)", rows=[])
+    r["forge"] = SourceResult.fail("forge", "Test server did not answer ssh in time (busy or off)", rows=[])
     r["forge"].checked_at = 5.0
     for _ in range(5):  # same check shown five times: still the first miss
         s = build(r, state)
@@ -73,8 +73,8 @@ def test_server_side_problems(state: State) -> None:
     s = build(r, state)
     assert texts(s) == [
         "AI proxy is unhealthy",
-        "EG CTRL is not answering",
-        "Last backup or USB mirror failed",
+        "Control panel is not answering",
+        "Last backup or backup copy failed",
         "Disk 91% full",
         "Only 0.4 GB memory free",
     ]
@@ -328,11 +328,11 @@ def test_idle_counters_are_left_out(state: State) -> None:
 
 def test_forge_reason_is_not_repeated(state: State) -> None:
     r = healthy_results()
-    r["forge"] = SourceResult.fail("forge", "EG-FORGE is off or unreachable", rows=[])
+    r["forge"] = SourceResult.fail("forge", "Test server is off or unreachable", rows=[])
     r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)  # no grace: nothing is serving
     s = build(r, state)
     harn = next(x for x in s.sections if x.key == "harnesses")
-    assert harn.lines[-1].text == "EG-FORGE: is off or unreachable"
+    assert harn.lines[-1].text == "Test server: is off or unreachable"
     forge = next(x for x in s.sections if x.key == "forge")
     assert forge.lines[0].text == "No health data: is off or unreachable"
 

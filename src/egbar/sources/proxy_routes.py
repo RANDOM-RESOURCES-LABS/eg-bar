@@ -1,4 +1,4 @@
-"""The EG-FORGE AI proxy on its three routes: ssh tunnel, home network, Tailscale. The first route up is the one
+"""The home server's AI proxy on its three routes: ssh tunnel, home network, Tailscale. The first route up is the one
 the tools use."""
 
 from __future__ import annotations

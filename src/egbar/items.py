@@ -14,7 +14,7 @@ SECTIONS = {
     "proxies": "Proxies",
     "usage": "Usage",
     "harnesses": "Harnesses",
-    "forge": "EG-FORGE",
+    "forge": "Home server",  # the screens use the name set in Settings
     "this_computer": "This computer",
     "events": "Recent events",
 }
@@ -30,7 +30,7 @@ class Item:
 
 ITEMS: tuple[Item, ...] = (
     Item("proxy", "AI proxy", "proxies", "Routes to the AI proxy, the best model now, refused calls, tokens today"),
-    Item("local_models", "Local models", "proxies", "The local model server on EG-FORGE"),
+    Item("local_models", "Local models", "proxies", "The local model server on your home server"),
     Item("claude_plan", "Claude plan", "usage", "5-hour and weekly use, from the Claude Code status line"),
     Item("free_models", "Free models", "usage", "Calls today per model through the proxy"),
     Item("nvidia", "NVIDIA", "usage", "Calls this minute against the free cap"),
@@ -43,7 +43,7 @@ ITEMS: tuple[Item, ...] = (
     Item("claude_code", "Claude Code", "harnesses", "Open sessions, busy or idle"),
     Item("opencode", "OpenCode", "harnesses", "The service, its sessions and use today"),
     Item("agent_deck", "Agent Deck", "harnesses", "Sessions running or waiting"),
-    Item("forge", "EG-FORGE", "forge", "Server health, backups, disk and memory, its alerts"),
+    Item("forge", "Home server", "forge", "Server health, backups, disk and memory, its alerts"),
     Item("tailscale", "Tailscale", "this_computer", "On or off on this computer"),
     Item("events", "Recent events", "events", "Problems starting and clearing"),
 )

@@ -71,7 +71,7 @@ class EGBar(QObject):
         for label, slot in (
             ("Refresh", lambda: self.refresh(force=True, by_user=True)),
             ("Open panel", self.open_panel),
-            ("Wake EG-FORGE", self.wake),
+            ("Wake server", self.wake),
             ("Settings", self.open_settings),
             ("Quit", self.quit),
         ):
@@ -171,13 +171,13 @@ class EGBar(QObject):
         if status is not None and not self.cfg.setup_done and not self.setup_open:
             QTimer.singleShot(0, self.open_setup)
 
-    def _paint(self) -> None:
+    def _paint(self, force: bool = False) -> None:
         s = self.status
         stale = self.stale()
         if self.tray is not None:
             self.tray.set_state(s.title if s else "EG", s.level if s else "good", stale)
         busy = self.refreshing and self.user_refresh
-        self.panel.set_status(s, stale=stale, busy=busy)
+        self.panel.set_status(s, stale=stale, busy=busy, force=force or self.user_refresh)
 
     def notify_new(self, status: Status) -> None:
         """One alert per new problem or low balance; none while it stays, none when it clears or is dismissed."""
@@ -201,7 +201,7 @@ class EGBar(QObject):
         rules.dismiss(self.state, key)
         if self.status is not None:
             self.status = dataclasses.replace(self.status, notices=[n for n in self.status.notices if n.key != key])
-        self._paint()
+        self._paint(force=True)
 
     def choose(self, key: str, choice: str) -> None:
         """The Found card: Show, Not now (ask again in a week) or Don't show again (Settings can turn it on)."""
@@ -223,7 +223,7 @@ class EGBar(QObject):
             self.status = self.collector.rebuild()
         except Exception as e:  # keep the last screen rather than none
             log.warning("rebuild failed: %s", type(e).__name__)
-        self._paint()
+        self._paint(force=True)
 
     def open_setup(self) -> None:
         """First start: pick what shows from what was found. Closing without Save asks again next start."""
@@ -297,7 +297,7 @@ class EGBar(QObject):
         f = self.cfg.forge
         if not f.mac:
             QMessageBox.information(
-                None, "EG Bar", "Add EG-FORGE's network card (MAC) address in Settings > EG-FORGE to wake it."
+                None, "EG Bar", "Add the server's network card (MAC) address in Settings > Home server to wake it."
             )
             return
         try:
@@ -306,7 +306,7 @@ class EGBar(QObject):
             QMessageBox.warning(None, "EG Bar", str(e))
             return
         msg = (
-            "Wake signal sent to EG-FORGE; it takes about a minute to start."
+            f"Wake signal sent to {config.server_name(self.cfg)}; it takes about a minute to start."
             if sent
             else "No wake signal could be sent."
         )

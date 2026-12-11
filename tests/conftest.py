@@ -1,5 +1,5 @@
 """Shared test setup: every test runs with its own app folder, its own fake home and fake command-line tools, so
-nothing touches the real ~/.claude, ~/.litellm, Keychain, EG-FORGE or the network."""
+nothing touches the real ~/.claude, ~/.litellm, Keychain, a home server or the network."""
 
 from __future__ import annotations
 
@@ -66,10 +66,11 @@ def make_tool(isolated: Path) -> ToolMaker:
 
 
 def forge_cfg() -> Config:
-    """A config with an EG-FORGE set up, using documentation addresses (RFC 5737 / CGNAT / locally administered MAC),
+    """A config with a home server set up, using documentation addresses (RFC 5737 / CGNAT / locally administered MAC),
     never real ones: the shipped defaults are empty."""
     cfg = Config()
     f = cfg.forge
+    f.name = "Test server"
     f.ssh_host = "forge-test"
     f.lan_ip = "192.0.2.10"
     f.tailscale_ip = "100.64.0.10"
@@ -79,6 +80,13 @@ def forge_cfg() -> Config:
     f.models_tunnel = "127.0.0.1:18080"
     f.ctrl_url = "https://ctrl.example"
     f.cockpit_url = "https://cockpit.example:9090"
+    f.proxy_container = "proxy-test"
+    f.proxy_log = "/data/usage.jsonl"
+    f.proxy_dir = "/srv/proxy"
+    f.panel_service = "panel-test"
+    f.panel_health = "http://127.0.0.1:9000/health"
+    f.backup_service = "backup-test"
+    f.copy_service = "copy-test"
     return cfg
 
 

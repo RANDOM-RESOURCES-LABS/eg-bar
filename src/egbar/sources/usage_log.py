@@ -1,4 +1,4 @@
-"""The proxy's usage log on this computer (~/.litellm/usage.jsonl). The server's copy arrives with the EG-FORGE
+"""The proxy's usage log on this computer (~/.litellm/usage.jsonl). The server's copy arrives with the home server
 probe; the rules join both. A row: ts, alias, model, provider, ok, in, out, error, ms, rl_req, rl_tok, cache."""
 
 from __future__ import annotations
