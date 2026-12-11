@@ -180,3 +180,14 @@ def test_cli_text_and_json(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captu
     assert cli.main(["--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["title"] == "C 30% · NV 0" and data["sections"]
+
+
+def test_cli_out_file_and_windowed_build_without_stdout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "collect_once", status)
+    out = tmp_path / "once.json"
+    assert cli.main(["--once", "--out", str(out)]) == 0
+    assert json.loads(out.read_text("utf-8"))["sections"]
+    monkeypatch.setattr(cli.sys, "stdout", None)  # the windowed Windows build has no stdout
+    assert cli.main(["--json"]) == 0  # must not crash (a crash there shows a dialog that blocks)

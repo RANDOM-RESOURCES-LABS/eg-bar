@@ -18,6 +18,7 @@ jobs:
           - os: ubuntu-latest
             asset: EG-Bar-linux-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -62,11 +63,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # a windowed exe has no console: check the exit code and the file it writes
-          $p = Start-Process -FilePath dist\egbar\egbar.exe -ArgumentList "--snapshot","snap.png" -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or -not (Test-Path snap.png)) { throw "snapshot failed: $($p.ExitCode)" }
-          $p = Start-Process -FilePath dist\egbar\egbar.exe -ArgumentList "--once" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "--once failed: $($p.ExitCode)" }
+          # a windowed exe has no console: it writes to files; each run gets 3 minutes at most
+          function Smoke($argList) {
+            $p = Start-Process -FilePath dist\egbar\egbar.exe -ArgumentList $argList -PassThru
+            if (-not $p.WaitForExit(180000)) { $p.Kill($true); throw "egbar $argList did not finish in 3 minutes" }
+            if ($p.ExitCode -ne 0) { throw "egbar $argList failed: $($p.ExitCode)" }
+          }
+          Smoke @("--once", "--out", "once.json")
+          python -c "import json; d=json.load(open('once.json')); assert d['sections'], d"
+          Smoke @("--snapshot", "snap.png")
+          if (-not (Test-Path snap.png)) { throw "no snapshot written" }
           $v = (uv run python -c "import egbar; print(egbar.__version__)").Trim()
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }

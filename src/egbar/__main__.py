@@ -1,3 +1,3 @@
-from egbar.cli import main
+from egbar.cli import entry
 
-raise SystemExit(main())
+entry()

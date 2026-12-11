@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from egbar import __version__
@@ -60,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--once", action="store_true", help="check once, print JSON, exit 0 (smoke test)")
     g.add_argument("--snapshot", metavar="PNG", help="draw the panel with live data to a PNG and exit")
     ap.add_argument("--dark", action="store_true", help="with --snapshot: dark appearance")
+    ap.add_argument("--out", metavar="FILE", help="with --text/--json/--once: write to FILE instead of the screen")
     ap.add_argument("--version", action="version", version=f"EG Bar {__version__}")
     a = ap.parse_args(argv)
 
@@ -69,11 +72,11 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:  # always print something valid
             print(f"Status check failed: {type(e).__name__}", file=sys.stderr)
             return 1
-        if a.text:
-            print(text(status))
-        else:
-            json.dump(status.to_json(), sys.stdout, default=_default)
-            print()
+        body = text(status) if a.text else json.dumps(status.to_json(), default=_default)
+        if a.out:
+            Path(a.out).write_text(body + "\n", encoding="utf-8")
+        elif sys.stdout is not None:  # None in the windowed Windows build: use --out there
+            print(body)
         return 0
     if a.snapshot:
         from egbar.ui.snapshot import write_snapshot
@@ -82,3 +85,16 @@ def main(argv: list[str] | None = None) -> int:
     from egbar.app import run
 
     return run()
+
+
+def entry() -> None:
+    """Console script and app bundle entry. Ends with os._exit so a source still stuck in a worker thread can never
+    keep the process alive after its answer is written (or after Quit)."""
+    try:
+        code = main()
+    except SystemExit as e:  # argparse --help / --version / bad arguments
+        code = e.code if isinstance(e.code, int) else 0
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            stream.flush()
+    os._exit(code)
