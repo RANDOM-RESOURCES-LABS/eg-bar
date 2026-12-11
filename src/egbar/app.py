@@ -6,6 +6,7 @@ Refreshes run in a worker thread (the UI never waits on a probe). A refresh happ
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import getpass
 import logging
 import os
@@ -14,15 +15,16 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, QPoint, QRect, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication
+from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QIcon, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkInformation
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
-from egbar import config, platform, updater, wol
+from egbar import config, platform, rules, updater, wol
 from egbar.collector import Collector
 from egbar.model import Action, Status
 from egbar.platform import cocoa
 from egbar.state import State
+from egbar.ui import logo
 from egbar.ui.panel import Panel
 from egbar.ui.settings import SettingsDialog
 from egbar.ui.tray import ClickGuard, Tray, make_tray
@@ -59,6 +61,7 @@ class EGBar(QObject):
         self.panel.wake_requested.connect(self.wake)
         self.panel.action_requested.connect(self.do_action)
         self.panel.copy_requested.connect(lambda text: QGuiApplication.clipboard().setText(text))
+        self.panel.dismiss_requested.connect(self.dismiss)
         self.panel.hidden.connect(self.guard.panel_hidden)
 
         self.menu = QMenu()
@@ -107,6 +110,7 @@ class EGBar(QObject):
             sig.connect(slot)
         p.action_requested.connect(self.do_action)
         p.copy_requested.connect(lambda text: QGuiApplication.clipboard().setText(text))
+        p.dismiss_requested.connect(self.dismiss)
         p.show()
         return p
 
@@ -170,12 +174,23 @@ class EGBar(QObject):
         self.panel.set_status(s, stale=stale, busy=busy)
 
     def notify_new(self, status: Status) -> None:
-        """One alert per new problem; none while it stays, none when it clears."""
-        now = {p.text for p in status.problems}
-        for text in sorted(now - self.known):
-            if not platform.notify("EG Bar: needs you", text) and self.tray is not None:
-                self.tray.show_message("EG Bar: needs you", text)
+        """One alert per new problem or low balance; none while it stays, none when it clears or is dismissed."""
+        alerts = [("EG Bar: needs you", p.text) for p in status.problems]
+        alerts += [("EG Bar: heads up", n.text) for n in status.notices]
+        now = {text for _, text in alerts}
+        for title, text in sorted(alerts):
+            if text in self.known:
+                continue
+            if not platform.notify(title, text) and self.tray is not None:
+                self.tray.show_message(title, text)
         self.known = now
+
+    def dismiss(self, key: str) -> None:
+        """Hide a low-balance alert until its condition clears (kept across restarts in the state file)."""
+        rules.dismiss(self.state, key)
+        if self.status is not None:
+            self.status = dataclasses.replace(self.status, notices=[n for n in self.status.notices if n.key != key])
+        self._paint()
 
     # ---- clicks ----
     def toggle_panel(self, anchor: QRect) -> None:
@@ -329,10 +344,19 @@ def _single_instance(qapp: QApplication) -> QLocalServer | None:
     return server
 
 
+def app_icon() -> QIcon:
+    """The logo at the sizes windows, the task bar and dialogs ask for."""
+    ic = QIcon()
+    for size in (16, 32, 64, 128, 256):
+        ic.addPixmap(QPixmap.fromImage(logo.icon(size)))
+    return ic
+
+
 def run() -> int:
     logging.basicConfig(level=os.environ.get("EGBAR_LOG", "WARNING"))
     qapp = QApplication(sys.argv[:1])
     qapp.setApplicationName("EG Bar")
+    qapp.setWindowIcon(app_icon())
     qapp.setQuitOnLastWindowClosed(False)
     server = _single_instance(qapp)
     if server is None:

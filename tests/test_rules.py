@@ -105,20 +105,90 @@ def test_proxy_unreachable_from_here_after_two_misses(state: State) -> None:
     assert texts(s) == ["Proxy is up on the server but this computer cannot reach port 4000"]
 
 
-def test_deepseek_low_uses_decimal_threshold(state: State) -> None:
+def notices(status: rules.Status) -> list[str]:
+    return [n.text for n in status.notices]
+
+
+def with_balance(bal: str) -> dict[str, SourceResult]:
     r = healthy_results()
-    r["deepseek"] = ok("deepseek", balance=Decimal("0.49"), spent=Decimal("1.20"))
+    r["deepseek"] = ok("deepseek", balance=Decimal(bal), spent=Decimal("0"))
+    return r
+
+
+def test_deepseek_low_is_a_notice_not_a_problem(state: State) -> None:
+    s = build(with_balance("0.49"), state)
+    assert notices(s) == ["DeepSeek balance low: $0.49"]
+    assert s.problems == [] and s.level != "bad" and s.events == []  # the menu bar does not turn red
+    n = s.notices[0]
+    assert n.key == "deepseek_low" and n.action is not None and n.action.label == "Top up"
+    assert notices(build(with_balance("0.50"), state)) == []  # exactly at the line is not low
+
+
+def test_deepseek_empty_has_its_own_key(state: State) -> None:
+    s = build(with_balance("0.00"), state)
+    assert [(n.key, n.text) for n in s.notices] == [("deepseek_empty", "DeepSeek balance empty: $0.00")]
+    assert s.problems == []
+
+
+def test_dismiss_lasts_until_the_condition_clears(state: State) -> None:
+    assert notices(build(with_balance("0.40"), state))
+    rules.dismiss(state, "deepseek_low")
+    assert notices(build(with_balance("0.40"), state)) == []
+    assert notices(build(with_balance("0.30"), state)) == []  # still low: stays hidden
+    assert notices(build(with_balance("5.00"), state)) == []  # topped up: forgotten
+    assert state.get("dismissed") == []
+    assert notices(build(with_balance("0.20"), state)) == ["DeepSeek balance low: $0.20"]  # low again: back
+
+
+def test_dismissing_low_still_shows_empty(state: State) -> None:
+    build(with_balance("0.40"), state)
+    rules.dismiss(state, "deepseek_low")
+    assert notices(build(with_balance("0.00"), state)) == ["DeepSeek balance empty: $0.00"]
+    rules.dismiss(state, "deepseek_empty")
+    assert notices(build(with_balance("0.00"), state)) == []
+
+
+def test_dismissed_survives_a_restart(state: State) -> None:
+    build(with_balance("0.40"), state)
+    rules.dismiss(state, "deepseek_low")
+    again = State(state.path)
+    assert notices(build(with_balance("0.40"), again)) == []
+
+
+def test_unknown_balance_gives_no_notice(state: State) -> None:
+    r = healthy_results()
+    r["deepseek"] = SourceResult.fail("deepseek", "key missing")
     s = build(r, state)
-    assert texts(s) == ["DeepSeek balance low: $0.49"]
-    r["deepseek"] = ok("deepseek", balance=Decimal("0.50"), spent=Decimal("0"))
-    assert texts(build(r, state)) == []  # exactly at the line is not low
+    assert s.notices == [] and s.problems == []
+
+
+def test_low_lines_carry_the_coins(state: State) -> None:
+    now = time.time()
+    r = with_balance("0.10")
+    r["usage_log"] = ok(
+        "usage_log",
+        rows=[
+            {"ts": now, "model": "openai/gpt-oss-120b", "provider": "groq", "ok": True, "rl_req": 40, "rl_tok": 900},
+            {"ts": now, "model": "gpt-oss-120b", "provider": "cerebras", "ok": True, "rl_req": 9, "rl_tok": 500},
+        ],
+        present=True,
+    )
+    cm = Config().thresholds.cohere_month
+    r["forge"] = ok("forge", info=forge_info(cohere_month=int(cm * 0.8)), rows=[], rows_at=None)
+    s = build(r, state)
+    lines = {line.text.split(":")[0]: line for sec in s.sections for line in sec.lines}
+    for name in ("DeepSeek", "Groq", "Cerebras", "Cohere"):
+        assert lines[name].low, name
+    assert lines["DeepSeek"].level == "warn"
+    healthy = {line.text.split(":")[0]: line for sec in build(healthy_results(), state).sections for line in sec.lines}
+    assert not healthy["DeepSeek"].low and not healthy["Cohere"].low
 
 
 def test_events_start_and_clear(state: State) -> None:
     r = healthy_results()
-    r["deepseek"] = ok("deepseek", balance=Decimal("0.10"), spent=Decimal("0"))
+    r["forge"] = ok("forge", info=forge_info(disk=95), rows=[], rows_at=None)
     s = build(r, state)
-    assert [(e.kind, e.text) for e in s.events] == [("started", "DeepSeek balance low: $0.10")]
+    assert [(e.kind, e.text) for e in s.events] == [("started", "Disk 95% full")]
     s = build(healthy_results(), state)
     assert [e.kind for e in s.events] == ["cleared", "started"]
 

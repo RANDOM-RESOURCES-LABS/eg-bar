@@ -78,6 +78,11 @@ else
   mkdir -p "$(dirname "$DEST")" "$HOME/.local/bin" "$HOME/.config/autostart"
   mv "$NEW/egbar" "$DEST"
   ln -sf "$DEST/egbar" "$HOME/.local/bin/egbar"
+  ICON_SRC="$(find "$DEST" -maxdepth 2 -name egbar.png -print -quit)"
+  if [ -n "$ICON_SRC" ]; then
+    mkdir -p "$HOME/.local/share/icons/hicolor/256x256/apps"
+    cp "$ICON_SRC" "$HOME/.local/share/icons/hicolor/256x256/apps/egbar.png"
+  fi
   sed "s|^Exec=.*|Exec=$DEST/egbar|" "$HERE/packaging/linux/egbar.desktop" 2>/dev/null > "$HOME/.config/autostart/egbar.desktop" \
     || printf '[Desktop Entry]\nType=Application\nName=EG Bar\nExec=%s/egbar\nTerminal=false\n' "$DEST" > "$HOME/.config/autostart/egbar.desktop"
   nohup "$DEST/egbar" >/dev/null 2>&1 &

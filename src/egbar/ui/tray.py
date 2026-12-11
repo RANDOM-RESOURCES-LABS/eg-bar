@@ -1,10 +1,11 @@
 """Tray backends with one interface.
 
-- macOS: a pyobjc NSStatusItem (variable length: SF Symbol + title text, e.g. "C 30% · NV 120"). Qt's
+- macOS: a pyobjc NSStatusItem (variable length: the green EG/ box, or an SF Symbol when something needs you or
+  the data is old, + title text, e.g. "C 30% · NV 120"). Qt's
   QSystemTrayIcon squashes a wide icon to ~38 px on macOS, so it cannot show the text. Qt runs the Cocoa event loop,
   so the status item lives happily inside it.
-- Windows / Linux: QSystemTrayIcon with a coloured icon (normal / amber / red / grey when stale); the title text
-  goes in the tooltip."""
+- Windows / Linux: QSystemTrayIcon with the logo, its square in the state colour (blue / amber / red / grey when
+  stale); the title text goes in the tooltip."""
 
 from __future__ import annotations
 
@@ -12,13 +13,14 @@ import sys
 import time
 from typing import Any
 
-from PySide6.QtCore import QObject, QPoint, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QObject, QPoint, QRect, Signal
+from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from egbar.platform import cocoa
+from egbar.ui import logo
 
-ICON_COLOURS = {"normal": "#2d7ff9", "warn": "#e08600", "bad": "#e5352b", "stale": "#8e8e93"}
+MENU_BAR_PT = 16  # the mark's size in the macOS menu bar (points)
 
 
 def icon_state(level: str, stale: bool) -> str:
@@ -28,21 +30,14 @@ def icon_state(level: str, stale: bool) -> str:
 
 
 def draw_icon(state: str, size: int = 64) -> QPixmap:
-    pm = QPixmap(size, size)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setBrush(QColor(ICON_COLOURS[state]))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.drawEllipse(QRectF(2, 2, size - 4, size - 4))
-    f = QFont()
-    f.setBold(True)
-    f.setPixelSize(int(size * 0.42))
-    p.setFont(f)
-    p.setPen(QColor("white"))
-    p.drawText(QRectF(0, 0, size, size), int(Qt.AlignmentFlag.AlignCenter), "EG")
-    p.end()
-    return pm
+    return QPixmap.fromImage(logo.icon(size, state, tray=True))
+
+
+def tray_icon(state: str) -> QIcon:
+    ic = QIcon()
+    for size in (16, 24, 32, 48, 64):
+        ic.addPixmap(draw_icon(state, size))
+    return ic
 
 
 class Tray(QObject):
@@ -90,7 +85,7 @@ class QtTray(Tray):
     def set_state(self, title: str, level: str, stale: bool) -> None:
         st = icon_state(level, stale)
         if st != self._state:
-            self.icon.setIcon(QIcon(draw_icon(st)))
+            self.icon.setIcon(tray_icon(st))
             self._state = st
         self.icon.setToolTip(f"EG Bar: {title}" + (" (older data)" if stale else ""))
 
@@ -118,6 +113,7 @@ class MacTray(Tray):
         button.setAction_("clicked:")
         button.sendActionOn_(ak.NSEventMaskLeftMouseUp | ak.NSEventMaskRightMouseUp)
         self._key = ("", "", False)
+        self._logo_img: Any = None
         self.set_state("EG", "good", False)
 
     def _on_click(self, right: bool) -> None:
@@ -149,15 +145,12 @@ class MacTray(Tray):
         self._key = key
         ak = cocoa.appkit()
 
-        if stale:
-            symbol = "clock.badge.exclamationmark"
-        elif level == "bad":
-            symbol = "exclamationmark.triangle.fill"
-        else:
-            symbol = "sparkles"
-        img = ak.NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, "EG Bar")
+        symbol = "clock.badge.exclamationmark" if stale else "exclamationmark.triangle.fill" if level == "bad" else ""
+        img = ak.NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, "EG Bar") if symbol else None
         if img is not None:
-            img.setTemplate_(True)
+            img.setTemplate_(True)  # the symbols follow the bar's colour; the logo keeps its green
+        else:
+            img = self._logo()
         button = self._item.button()
         button.setImage_(img)
         red = level == "bad" and not stale
@@ -173,6 +166,18 @@ class MacTray(Tray):
             # string without a colour is always black, which is what showed on the dark bar
             button.setTitle_(f" {title}")
         button.setToolTip_(f"EG Bar: {title}" + (" (older data)" if stale else ""))
+
+    def _logo(self) -> Any:
+        """The green EG/ box as a menu bar image, 2x pixels for Retina."""
+        if self._logo_img is None:
+            ak, fd = cocoa.appkit(), cocoa.foundation()
+            png = logo.png_bytes(logo.icon(MENU_BAR_PT * 2, tray=True))
+            img = ak.NSImage.alloc().initWithData_(fd.NSData.dataWithBytes_length_(png, len(png)))
+            if img is not None:
+                img.setSize_((MENU_BAR_PT, MENU_BAR_PT))
+                img.setAccessibilityDescription_("EG Bar")
+            self._logo_img = img
+        return self._logo_img
 
     def hide(self) -> None:
         ak = cocoa.appkit()

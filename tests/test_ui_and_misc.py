@@ -16,7 +16,7 @@ from egbar.platform import linux
 from egbar.state import State
 from egbar.ui import settings as settings_ui
 from egbar.ui.panel import Panel
-from egbar.ui.rows import LineRow
+from egbar.ui.rows import Coins, LineRow
 from egbar.ui.snapshot import render
 from egbar.ui.theme import LIGHT
 from egbar.ui.tray import draw_icon, icon_state
@@ -29,6 +29,17 @@ def status():
     from egbar import rules
 
     return rules.build(healthy_results(), State(), Config())
+
+
+def low_status():
+    from decimal import Decimal
+
+    from egbar import rules
+    from tests.conftest import ok
+
+    r = healthy_results()
+    r["deepseek"] = ok("deepseek", balance=Decimal("0.12"), spent=Decimal("0"))
+    return rules.build(r, State(), Config())
 
 
 def test_version_matches_pyproject() -> None:
@@ -206,3 +217,29 @@ def test_sub_lines_are_folded_until_the_parent_is_clicked(qtbot) -> None:
     assert child.isVisible()
     parent.set_open(False)
     assert not child.isVisible()
+
+
+def test_low_balance_shows_heads_up_with_dismiss_and_coins(qtbot) -> None:
+    from PySide6.QtWidgets import QFrame, QPushButton
+
+    p = Panel(popup=False)
+    qtbot.addWidget(p)
+    s = low_status()
+    p.set_status(s, stale=False, busy=False)
+    assert p.findChildren(QFrame, "notice") and not p.findChildren(QFrame, "needs")
+    ds = next(r for r in p.findChildren(LineRow) if r.line.text.startswith("DeepSeek"))
+    assert ds.findChildren(Coins)
+    others = [r for r in p.findChildren(LineRow) if not r.line.low]
+    assert others and not any(r.findChildren(Coins) for r in others)
+    btn = next(b for b in p.findChildren(QPushButton) if b.accessibleName() == "Dismiss")
+    with qtbot.waitSignal(p.dismiss_requested) as sig:
+        btn.click()
+    assert sig.args == ["deepseek_low"]
+
+
+def test_cli_text_shows_notices(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(cli, "collect_once", low_status)
+    assert cli.main(["--text"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("[good]")  # a low balance does not change the bar level
+    assert "  ~ DeepSeek balance low: $0.12  -> https://platform.deepseek.com/top_up" in out

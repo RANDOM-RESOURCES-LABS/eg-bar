@@ -13,11 +13,12 @@ from typing import Any
 
 from egbar import money
 from egbar.config import Config
-from egbar.model import Action, Event, Level, Line, Link, Problem, Section, SourceResult, Status
+from egbar.model import Action, Event, Level, Line, Link, Notice, Problem, Section, SourceResult, Status
 from egbar.state import State
 
 STALE_PLAN_S = 6 * 3600
 EVENTS_KEPT = 20
+TOP_UP = "https://platform.deepseek.com/top_up"
 
 NAMES = (  # upstream model id fragment -> name shown
     ("nemotron-3.5-super", "Nemotron 3.5 Super"),
@@ -207,6 +208,7 @@ class Builder:
         self.cfg = cfg
         self.now = now
         self.problems: list[Problem] = []
+        self.notices: list[Notice] = []
 
     def get(self, name: str) -> SourceResult:
         return self.r.get(name) or SourceResult.fail(name, "not checked yet")
@@ -303,14 +305,26 @@ class Builder:
                             "Check you are on the home network, or turn Tailscale on.",
                         )
                     )
-        ds = self.get("deepseek")
-        if ds.ok and ds.data["balance"] < th.deepseek_low_dec():
-            self.problems.append(
-                Problem(
-                    f"DeepSeek balance low: {money.usd(ds.data['balance'])}", "https://platform.deepseek.com/top_up"
-                )
-            )
         return info is not None, grace
+
+    def find_notices(self) -> None:
+        """Low balances: an alert in the panel the owner can dismiss, not a problem (the menu bar stays as it is).
+        Empty is its own key, so dismissing 'low' still shows 'empty' when it gets there."""
+        ds = self.get("deepseek")
+        if not ds.ok:
+            return
+        bal = ds.data["balance"]
+        if not bal < self.cfg.thresholds.deepseek_low_dec():
+            return
+        empty = bal <= 0
+        self.notices.append(
+            Notice(
+                "deepseek_empty" if empty else "deepseek_low",
+                f"DeepSeek balance {'empty' if empty else 'low'}: {money.usd(bal)}",
+                "DeepSeek is the paid fallback when the free models cannot be reached; top up to keep it working.",
+                Action("url", TOP_UP, label="Top up"),
+            )
+        )
 
     # --- sections ---
     def proxies(self) -> Section:
@@ -471,6 +485,7 @@ class Builder:
                     "warn" if fm["groq_left"] < 100 else "plain",
                     f"{int(fm['groq_tok'] or 0):,} tokens a minute left · {fm['groq_today']} calls today "
                     "(from Groq's own rate-limit headers)",
+                    low=fm["groq_left"] < 100,
                 )
             )
         elif fm["groq_today"]:
@@ -489,6 +504,7 @@ class Builder:
                     f"{int(fm['cb_tok'] or 0):,} tokens left today · {plural(fm['cb_today'], 'call')} today · "
                     "5 a minute "
                     "(from Cerebras's own rate-limit headers; it serves cheap-first)",
+                    low=fm["cb_left"] < 100,
                 )
             )
         elif fm["cb_today"]:
@@ -514,6 +530,7 @@ class Builder:
                     f"Cohere: {co} / {cm:,} calls this month",
                     "bad" if co >= cm * 0.9 else "warn" if co >= cm * 0.75 else "plain",
                     "Trial key: rerank and embeddings for testing, not for production or commercial use",
+                    low=co >= cm * 0.75,
                 )
             )
         if fm["cf_today"]:
@@ -580,10 +597,11 @@ class Builder:
         return [
             Line(
                 f"DeepSeek: {money.usd(bal)} left",
-                "bad" if bal < low else "good",
+                "warn" if bal < low else "good",
                 f"{money.usd(spent)} spent today (from the balance change, exact). "
                 f"Paid per token; alerts under {money.usd(low)}.",
-                Action("url", "https://platform.deepseek.com/top_up", label="Top up"),
+                Action("url", TOP_UP, label="Top up"),
+                low=bal < low,
             )
         ]
 
@@ -770,6 +788,25 @@ def _guard(key: str, title: str, fn: Callable[[], Section]) -> Section:
         return Section(key, title, [Line(f"{title}: unknown (could not be shown: {type(e).__name__})", "quiet")])
 
 
+def shown_notices(state: State, notices: list[Notice]) -> list[Notice]:
+    """Leave out the ones the owner dismissed. A dismissal lasts until its condition clears, then it is forgotten,
+    so the same alert comes back the next time (a top-up that runs low again)."""
+    with state.lock:
+        active = {n.key for n in notices}
+        dismissed = [k for k in state.get("dismissed", []) if k in active]
+        state.set("dismissed", dismissed)
+    return [n for n in notices if n.key not in dismissed]
+
+
+def dismiss(state: State, key: str) -> None:
+    with state.lock:
+        dismissed = list(state.get("dismissed", []))
+        if key not in dismissed:
+            dismissed.append(key)
+        state.set("dismissed", dismissed)
+    state.save()
+
+
 def build(results: dict[str, SourceResult], state: State, cfg: Config, now: float | None = None) -> Status:
     now = time.time() if now is None else now
     b = Builder(results, state, cfg, now)
@@ -778,6 +815,11 @@ def build(results: dict[str, SourceResult], state: State, cfg: Config, now: floa
     except Exception as e:
         forge_up, grace = False, False
         b.problems.append(Problem(f"Status check failed: {type(e).__name__}", "Run: egbar --text"))
+    try:
+        b.find_notices()
+    except Exception as e:  # a notice is a nicety: bad data there must not cost the rest
+        b.notices = [Notice("notice_failed", f"Balance check could not be shown ({type(e).__name__})")]
+    notices = shown_notices(state, b.notices)
     events = record_events(state, b.problems, now)
     sec = cfg.sections
     sections: list[Section] = []
@@ -819,8 +861,9 @@ def build(results: dict[str, SourceResult], state: State, cfg: Config, now: floa
         links=[
             Link("Open EG CTRL", f.ctrl_url),
             Link("Open Cockpit", f.cockpit_url),
-            Link("DeepSeek top-up", "https://platform.deepseek.com/top_up"),
+            Link("DeepSeek top-up", TOP_UP),
             Link("NVIDIA limits", "https://build.nvidia.com"),
         ],
         update=update,
+        notices=notices,
     )

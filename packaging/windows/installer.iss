@@ -21,6 +21,8 @@ ArchitecturesAllowed=x64compatible
 CloseApplications=yes
 RestartApplications=no
 UninstallDisplayName=EG Bar
+UninstallDisplayIcon={app}\egbar.exe
+SetupIconFile=egbar.ico
 
 [Tasks]
 Name: "autostart"; Description: "Start EG Bar when I log in"; Flags: checkedonce

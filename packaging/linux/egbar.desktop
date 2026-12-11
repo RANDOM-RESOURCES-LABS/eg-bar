@@ -3,5 +3,6 @@ Type=Application
 Name=EG Bar
 Comment=Status of the AI setup (read-only)
 Exec=egbar
+Icon=egbar
 Terminal=false
 Categories=Utility;

@@ -1,5 +1,6 @@
 """One status line: status dot, short text, optional open button; a click unfolds the details. Sub-lines (routes,
-sessions) sit indented and smaller under their parent; a line with a meter gets a thin bar under its text."""
+sessions) sit indented and smaller under their parent; a line with a meter gets a thin bar under its text; a line
+running low (a balance or allowance) gets a small stack of coins after its text."""
 
 from __future__ import annotations
 
@@ -65,6 +66,31 @@ class Meter(QWidget):
             p.drawRoundedRect(QRectF(r.x(), r.y(), max(4.0, r.width() * self.value / 100), r.height()), 2, 2)
 
 
+class Coins(QWidget):
+    """Four small coins stacked, drawn side on: quiet marker for a balance or allowance running low."""
+
+    W, H = 12, 13
+
+    def __init__(self, colour: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.colour = QColor(colour)
+        self.setFixedSize(self.W, self.H)
+        self.setToolTip("Running low")
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        face = QColor(self.colour)
+        face.setAlphaF(0.55)
+        edge = QColor(self.colour)
+        edge.setAlphaF(0.95)
+        p.setPen(edge)
+        p.setBrush(face)
+        for i, dx in enumerate((0.0, 1.0, -0.5, 0.5)):  # bottom coin first; a little uneven, like a real stack
+            y = self.H - 4.0 - i * 3.0
+            p.drawRoundedRect(QRectF(1.0 + dx, y, 9.0, 3.2), 1.5, 1.5)
+
+
 def _rgba(css: str) -> QColor:
     """'rgba(r,g,b,a)' with a in 0..1 -> QColor."""
     inner = css[css.index("(") + 1 : css.rindex(")")]
@@ -121,6 +147,8 @@ class LineRow(QWidget):
             f.setWeight(QFont.Weight.DemiBold)
         self.label.setFont(f)
         top.addWidget(self.label, 1)
+        if line.low:
+            top.addWidget(Coins(theme.warn), 0, Qt.AlignmentFlag.AlignVCenter)
 
         if children:
             count = QLabel(str(children))

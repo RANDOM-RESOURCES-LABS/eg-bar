@@ -19,6 +19,8 @@ def text(status: Status) -> str:
     out = [f"[{status.level}] {status.title}"]
     for p in status.problems:
         out.append(f"  ! {p.text}" + (f"  -> {p.fix}" if p.fix else ""))
+    for n in status.notices:
+        out.append(f"  ~ {n.text}" + (f"  -> {n.action.target}" if n.action else ""))
     for s in status.sections:
         out.append(s.title)
         for line in s.lines:

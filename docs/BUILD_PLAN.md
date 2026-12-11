@@ -129,12 +129,21 @@ Missing key → that line says "key missing" with where to put it (clipboard met
   (variable length, SF Symbol + title; click opens the Qt panel under it) and notifications go through
   `UNUserNotificationCenter`. Windows/Linux
   tray can't show text: coloured icon (normal / amber / red / stale) and the same text as the tooltip.
+- **Logo** (owner, 2026-12-11): "EG/" in square-cut terminal letters, dark on a green box, drawn in code
+  (`ui/logo.py`). App icon on all three OSes (files from `scripts/make_icons.py` in `packaging/`), window icon, the
+  Windows/Linux tray (box takes the state colour), the Mac menu bar when nothing needs you.
 - **Panel** (click the icon; frameless popup placed at `QSystemTrayIcon.geometry()`, 380 px wide, closes when focus
-  leaves): header with Refresh; **Needs you**; **Proxies** (routes, local models, best model now); **Usage** (Claude
+  leaves): header with Refresh; **Needs you**; **Heads up** (low balances, see below); **Proxies** (routes, local models, best model now); **Usage** (Claude
   plan, proxy per model, NVIDIA/Groq headroom, OpenCode today, DeepSeek); **Harnesses** (Claude Code, OpenCode, Agent
   Deck, EG-FORGE — each row clickable); **EG-FORGE** health; **Quick actions**; recent events (folded); footer
   "Updated 17:52 · read-only" + Settings + Quit. Rows: one line each, click to unfold details (as the old `LineRow`).
 - **Right-click menu** (all OSes): Refresh, Open panel, Wake EG-FORGE, Settings, Quit.
+- **Low balances are not problems** (owner, 2026-12-11): DeepSeek under the low line never turns the menu bar red or
+  the level to bad. It shows as a slim **Heads up** strip at the top of the panel (coins, "DeepSeek balance low: $x",
+  Top up, ×) with one OS notification when it starts. × hides it until the balance is back above the line, then it
+  re-arms; "empty" ($0.00) is its own alert, so dismissing "low" still shows "empty". Dismissals live in
+  `state.json` (`dismissed`). Lines running low (DeepSeek, Groq/Cerebras under 100 requests, Cohere at 75% of the
+  month) get a small stack of four coins at the right of the row; the header pill says Watch.
 - **Settings**: start at login, intervals, thresholds (DeepSeek low, NVIDIA/min, plan %), sections on/off, EG-FORGE
   host/IP/MAC, ssh host alias. Plain words, standard labels.
 - **One click to open**: Claude desktop session → Claude app; Claude terminal session inside Agent Deck →

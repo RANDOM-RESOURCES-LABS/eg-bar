@@ -1,5 +1,32 @@
 # EG Bar 2 status
 
+## HANDOFF 2026-12-11 (low balance = Heads up, not red; EG/ logo): committed and pushed, not released
+- **State:** committed on `main` and pushed; version still 2.0.2, no tag, nothing new installed: the running app is
+  v2.0.2. Next release: bump to 2.0.3, push, tag `v2.0.3`; then `scripts/install.sh --local` (or the release).
+- **Logo:** "EG/" in square-cut terminal letters, dark on a green box, drawn in code (`src/egbar/ui/logo.py`, no
+  fonts, same shapes on every OS). Used as: app icon (`packaging/macos/egbar.icns`, `windows/egbar.ico`,
+  `linux/egbar.png`, written by `scripts/make_icons.py`, committed), window icon, Windows/Linux tray (box in the
+  state colour: green / amber / red / grey when stale), and the macOS menu bar in the normal state (green box,
+  not a template; red triangle and clock symbols stay for problems and old data). Spec sets the icon on Mac and
+  Windows; installer.iss has SetupIconFile + UninstallDisplayIcon; Linux build carries the PNG, `install.sh` puts it
+  in `~/.local/share/icons/hicolor/256x256/apps/`, desktop entry `Icon=egbar`.
+- **Logo checked:** 7 tests (`tests/test_logo.py`: sizes, colours per state, .ico/.icns entries readable, committed
+  files valid); `iconutil` reads the .icns; PyInstaller build has `egbar.icns` and runs `--snapshot`. Not seen: the
+  real menu bar (no screen capture here), Windows/Linux trays.
+- **Built:** DeepSeek low/empty is a `Notice`, not a `Problem`: the menu bar and level stay as they are. Panel shows a
+  slim Heads up strip (coins, text, Top up, ×); × hides it until the balance clears (state key `dismissed`), "empty"
+  has its own key. One OS notification per new notice. Coins marker on low lines (DeepSeek, Groq/Cerebras <100 left,
+  Cohere >=75%); DeepSeek low row is amber, not red. CLI `--text` prints notices as `~` lines. BUILD_PLAN §7.
+- **Checked:** gates clean (ruff format/check, pyright 0 errors); pytest 99 passed (with the logo tests) (8 new: notice not problem, empty key,
+  dismiss until clear, dismiss low still shows empty, dismissal survives restart, unknown balance quiet, coins on
+  low lines, panel strip + × signal, CLI `~`). Snapshots light and dark looked at (strip 30 px, coins at row end).
+- **Seen on this Mac:** Agent Deck still shows because it is still installed (Homebrew 1.16.41 at
+  `/usr/local/bin/agent-deck`, data in `~/.local/share/agent-deck`, 10 old sessions all "error" from 30 Nov-1 Dec).
+  EG Bar reads it correctly; removing it is the owner's call. `~/Applications/EG Bar.app.previous` (2.0.1) is still
+  there: macOS refused moving it to the Trash from here (privacy permission).
+- **Next:** owner looks; then bump to 2.0.3, build, `install.sh --local`. `install.sh` keeps a `.previous` copy on
+  every install: if only one copy should remain, change that in `scripts/install.sh`.
+
 ## HANDOFF 2026-12-11 (v2.0.2): folded sub-lines, menu bar text colour
 - Sub-lines (proxy routes, Claude Code / OpenCode / Agent Deck sessions) are folded under their line with a count
   badge; a click shows them. The OpenCode entries the owner asked about ("Single word OK", "OK single word") are

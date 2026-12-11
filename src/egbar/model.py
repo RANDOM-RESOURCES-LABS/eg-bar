@@ -28,12 +28,24 @@ class Line:
     action: Action | None = None
     sub: bool = False  # drawn indented under the line above (a route, a session)
     meter: int | None = None  # 0-100: a thin bar under the text (plan use, NVIDIA per minute)
+    low: bool = False  # a balance or allowance running low: a small stack of coins beside the text
 
 
 @dataclass(frozen=True)
 class Problem:
     text: str
     fix: str = ""
+
+
+@dataclass(frozen=True)
+class Notice:
+    """Worth knowing but not broken (a balance running low): shown in the panel until dismissed, never turns the
+    menu bar red. `key` names the condition; a dismissed key stays hidden until the condition clears."""
+
+    key: str
+    text: str
+    detail: str = ""
+    action: Action | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +94,7 @@ class Status:
     forge_up: bool
     links: list[Link]
     update: Action | None = None
+    notices: list[Notice] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

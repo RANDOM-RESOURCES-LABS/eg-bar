@@ -1,6 +1,7 @@
 """The panel under the menu bar / tray icon: old EG Bar layout plus Proxies and Harnesses.
 
-Header + Refresh; Needs you (fix with Copy or Open, Wake EG-FORGE when it is off); sections of LineRows; recent
+Header + Refresh; Needs you (fix with Copy or Open, Wake EG-FORGE when it is off); Heads up (low balances:
+slim strips, × to dismiss); sections of LineRows; recent
 events (folded); quick actions; footer with Updated time, Settings and Quit. Text only (no rich text from data)."""
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QAction, QGuiApplication, QHideEvent, QKeyEvent
+from PySide6.QtGui import QAction, QFont, QGuiApplication, QHideEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from egbar.model import Action, Line, Status
 from egbar.ui import theme as themes
-from egbar.ui.rows import LineRow
+from egbar.ui.rows import Coins, ElidedLabel, LineRow
 
 WIDTH = 380
 _HEAD = "color:{}; font-size:10px; font-weight:600; letter-spacing:0.6px; padding-left:4px;"
@@ -56,6 +57,7 @@ class Panel(QWidget):
     wake_requested = Signal()
     action_requested = Signal(object)  # Action
     copy_requested = Signal(str)
+    dismiss_requested = Signal(str)  # Notice key
     hidden = Signal()
 
     def __init__(self, popup: bool = True, force_dark: bool | None = None) -> None:
@@ -122,6 +124,10 @@ class Panel(QWidget):
             f"QMenu::item:selected {{ background:{t.best}; color:white; }}"
             f"#card {{ background:{t.card}; border-radius:10px; }}"
             f"#needs {{ background:{t.problem_bg}; border-radius:10px; }}"
+            f"#notice {{ background:{t.warn_bg}; border-radius:8px; }}"
+            f"QPushButton#close {{ color:{t.secondary}; background:transparent; padding:0; font-size:15px; "
+            "border-radius:11px; }"
+            f"QPushButton#close:hover {{ color:{t.text}; background:{t.hover}; }}"
             f"#cmd {{ background:{t.button_bg}; border-radius:6px; }}"
             f"#pill_bad {{ background:{t.problem_bg}; border-radius:11px; }}"
             f"#pill_warn {{ background:{t.warn_bg}; border-radius:11px; }}"
@@ -147,6 +153,9 @@ class Panel(QWidget):
             if s.problems:
                 v.addSpacing(2)
                 v.addWidget(self._needs_you(s, t))
+            if s.notices:
+                v.addSpacing(2)
+                v.addWidget(self._heads_up(s, t))
             for sec in s.sections:
                 v.addSpacing(4)
                 v.addWidget(_label(sec.title.upper(), _HEAD.format(t.secondary)))
@@ -189,7 +198,7 @@ class Panel(QWidget):
             text, fg, bg = f"{n} need{'s' if n == 1 else ''} you", t.bad, t.problem_bg
         elif self.stale:
             text, fg, bg = "Older data", t.warn, t.warn_bg
-        elif s.level == "warn":
+        elif s.level == "warn" or s.notices:
             text, fg, bg = "Watch", t.warn, t.warn_bg
         else:
             text, fg, bg = "All good", t.good, t.good_bg
@@ -264,6 +273,45 @@ class Panel(QWidget):
             w.clicked.connect(self.wake_requested.emit)
             v.addWidget(w, 0, Qt.AlignmentFlag.AlignLeft)
         return box
+
+    def _heads_up(self, s: Status, t: themes.Theme) -> QWidget:
+        """Low balances: worth a look, not broken. One slim strip each (coins, text, Top up, ×); the reason is in
+        the tooltip. × hides it until it clears."""
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(4)
+        for n in s.notices:
+            strip = QFrame()
+            strip.setObjectName("notice")
+            strip.setFixedHeight(30)
+            strip.setToolTip(n.detail or n.text)
+            row = QHBoxLayout(strip)
+            row.setContentsMargins(10, 0, 4, 0)
+            row.setSpacing(8)
+            row.addWidget(Coins(t.warn), 0, Qt.AlignmentFlag.AlignVCenter)
+            text = ElidedLabel(n.text, t.text)
+            f = QFont(text.font())
+            f.setPixelSize(12)
+            f.setWeight(QFont.Weight.DemiBold)
+            text.setFont(f)
+            row.addWidget(text, 1)
+            if n.action is not None:
+                go = QPushButton(n.action.label)
+                go.setObjectName("link")
+                go.setCursor(Qt.CursorShape.PointingHandCursor)
+                go.clicked.connect(lambda _=False, a=n.action: self.action_requested.emit(a))
+                row.addWidget(go, 0, Qt.AlignmentFlag.AlignVCenter)
+            dismiss = QPushButton("×")
+            dismiss.setObjectName("close")
+            dismiss.setAccessibleName("Dismiss")
+            dismiss.setToolTip("Dismiss: hidden until it clears; it comes back if it happens again.")
+            dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
+            dismiss.setFixedSize(22, 22)
+            dismiss.clicked.connect(lambda _=False, k=n.key: self.dismiss_requested.emit(k))
+            row.addWidget(dismiss, 0, Qt.AlignmentFlag.AlignVCenter)
+            v.addWidget(strip)
+        return w
 
     def _card(self, lines: list[Line], t: themes.Theme) -> QWidget:
         card = QFrame()

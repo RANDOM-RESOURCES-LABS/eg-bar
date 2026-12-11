@@ -10,6 +10,10 @@ from egbar import __version__  # noqa: E402
 
 MAC = sys.platform == "darwin"
 WIN = sys.platform == "win32"
+# icon files come from the logo drawing: scripts/make_icons.py
+ICON = ROOT / "packaging" / ("macos/egbar.icns" if MAC else "windows/egbar.ico")
+# Linux: the PNG travels in the build so install.sh can give the desktop entry its icon
+DATAS = [] if MAC or WIN else [(str(ROOT / "packaging" / "linux" / "egbar.png"), ".")]
 
 # Qt parts EG Bar never uses: left out to keep the download small.
 EXCLUDES = [
@@ -31,6 +35,7 @@ a = Analysis(
     pathex=[str(ROOT / "src")],
     hiddenimports=hidden,
     excludes=EXCLUDES,
+    datas=DATAS,
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -46,7 +51,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon=str(ICON) if MAC or WIN else None,
 )
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="egbar")
 
@@ -55,6 +60,7 @@ if MAC:
         coll,
         name="EG Bar.app",
         bundle_identifier="com.eg.egbar",
+        icon=str(ICON),
         version=__version__,
         info_plist={
             "CFBundleName": "EG Bar",
