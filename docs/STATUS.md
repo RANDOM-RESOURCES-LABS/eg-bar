@@ -1,5 +1,13 @@
 # EG Bar 2 status
 
+## HANDOFF 2026-12-11 (v2.0.2): folded sub-lines, menu bar text colour
+- Sub-lines (proxy routes, Claude Code / OpenCode / Agent Deck sessions) are folded under their line with a count
+  badge; a click shows them. The OpenCode entries the owner asked about ("Single word OK", "OK single word") are
+  OpenCode session titles from today's test runs.
+- Menu bar title was black on the dark bar: an attributed title without a colour is always black. Now a plain title
+  (follows the bar) unless red for a problem. Checked in-process: normal = controlTextColor, problem = systemRed.
+- 84 tests pass; v2.0.2 built, installed on this Mac (`install.sh --local`), pushed and tagged.
+
 ## HANDOFF 2026-12-11 (UI pass): v2.0.1
 - Panel redesigned after looking at it light and dark: header with the menu bar figures and a status pill
   (needs you / watch / all good / older data), Needs-you card (bold problem, advice as text, commands in a Copy box,

@@ -191,3 +191,18 @@ def test_cli_out_file_and_windowed_build_without_stdout(
     assert json.loads(out.read_text("utf-8"))["sections"]
     monkeypatch.setattr(cli.sys, "stdout", None)  # the windowed Windows build has no stdout
     assert cli.main(["--json"]) == 0  # must not crash (a crash there shows a dialog that blocks)
+
+
+def test_sub_lines_are_folded_until_the_parent_is_clicked(qtbot) -> None:
+    p = Panel(popup=False)
+    qtbot.addWidget(p)
+    p.show()
+    p.set_status(status(), stale=False, busy=False)
+    rows = p.findChildren(LineRow)
+    parent = next(r for r in rows if r.line.text.startswith("AI proxy:"))
+    child = next(r for r in rows if r.line.sub)
+    assert parent.kid_count == 1 and not child.isVisible()
+    parent.set_open(True)
+    assert child.isVisible()
+    parent.set_open(False)
+    assert not child.isVisible()

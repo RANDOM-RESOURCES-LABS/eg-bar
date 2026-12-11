@@ -271,11 +271,26 @@ class Panel(QWidget):
         v = QVBoxLayout(card)
         v.setContentsMargins(4, 5, 4, 5)
         v.setSpacing(0)
+        # sub-lines are folded under the line above them until that line is clicked
+        groups: list[tuple[Line, list[Line]]] = []
         for line in lines:
-            row = LineRow(line, t, opened=line.text in self.opened)
-            row.toggled.connect(self._row_toggled)
-            row.action.connect(self.action_requested.emit)
+            if line.sub and groups:
+                groups[-1][1].append(line)
+            else:
+                groups.append((line, []))
+        for parent, kids in groups:
+            opened = parent.text in self.opened
+            row = LineRow(parent, t, opened=opened, children=len(kids))
             v.addWidget(row)
+            for kid in kids:
+                sub = LineRow(kid, t, opened=kid.text in self.opened)
+                sub.toggled.connect(self._row_toggled)
+                sub.action.connect(self.action_requested.emit)
+                sub.setVisible(opened)
+                row.toggled.connect(lambda _k, is_open, w=sub: w.setVisible(is_open))
+                v.addWidget(sub)
+            row.toggled.connect(self._row_toggled)  # after the children are shown/hidden, so the height fits
+            row.action.connect(self.action_requested.emit)
         return card
 
     def _row_toggled(self, key: str, is_open: bool) -> None:

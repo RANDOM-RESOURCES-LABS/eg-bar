@@ -162,10 +162,16 @@ class MacTray(Tray):
         button.setImage_(img)
         red = level == "bad" and not stale
         button.setContentTintColor_(ak.NSColor.systemRedColor() if red else None)
-        attrs = {ak.NSFontAttributeName: ak.NSFont.menuBarFontOfSize_(0)}
         if red:
-            attrs[ak.NSForegroundColorAttributeName] = ak.NSColor.systemRedColor()
-        button.setAttributedTitle_(ak.NSAttributedString.alloc().initWithString_attributes_(f" {title}", attrs))
+            attrs = {
+                ak.NSFontAttributeName: ak.NSFont.menuBarFontOfSize_(0),
+                ak.NSForegroundColorAttributeName: ak.NSColor.systemRedColor(),
+            }
+            button.setAttributedTitle_(ak.NSAttributedString.alloc().initWithString_attributes_(f" {title}", attrs))
+        else:
+            # a plain title follows the menu bar (white on a dark bar, black on a light one); an attributed
+            # string without a colour is always black, which is what showed on the dark bar
+            button.setTitle_(f" {title}")
         button.setToolTip_(f"EG Bar: {title}" + (" (older data)" if stale else ""))
 
     def hide(self) -> None:

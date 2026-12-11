@@ -78,17 +78,21 @@ class LineRow(QWidget):
     action = Signal(object)  # Action
     toggled = Signal(str, bool)  # key, open
 
-    def __init__(self, line: Line, theme: Theme, opened: bool = False, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, line: Line, theme: Theme, opened: bool = False, children: int = 0, parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
         self.line = line
         self.theme = theme
         self.key = line.text
-        self._open = opened and bool(line.detail)
+        self.kid_count = children  # sub-lines folded under this row (sessions, routes)
+        self.foldable = bool(line.detail) or children > 0
+        self._open = opened and self.foldable
         self._hover = False
         self.setObjectName("row")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setToolTip(line.detail or line.text)
-        if line.detail:
+        if self.foldable:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
         outer = QVBoxLayout(self)
@@ -118,6 +122,16 @@ class LineRow(QWidget):
         self.label.setFont(f)
         top.addWidget(self.label, 1)
 
+        if children:
+            count = QLabel(str(children))
+            count.setStyleSheet(
+                f"color:{theme.secondary}; background:{theme.button_bg}; border-radius:8px; "
+                "padding:0 6px; font-size:11px;"
+            )
+            count.setToolTip(f"{children} more: click to show")
+            count.setFixedHeight(16)
+            count.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            top.addWidget(count, 0, Qt.AlignmentFlag.AlignVCenter)
         if line.action is not None:
             plain_open = line.action.label == "Open"
             btn = QPushButton("›" if plain_open else line.action.label)
@@ -129,8 +143,8 @@ class LineRow(QWidget):
             top.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
         self.chevron = QLabel("")
         self.chevron.setFixedWidth(10)
-        self.chevron.setStyleSheet(f"color:{theme.tertiary}; font-size:9px;")
-        if line.detail:
+        self.chevron.setStyleSheet(f"color:{theme.tertiary}; font-size:10px;")
+        if self.foldable:
             top.addWidget(self.chevron, 0, Qt.AlignmentFlag.AlignVCenter)
         outer.addLayout(top)
 
@@ -155,15 +169,16 @@ class LineRow(QWidget):
         self._paint_state()
 
     def _paint_state(self) -> None:
-        self.chevron.setText(("▴" if self._open else "▾") if (self._hover or self._open) else "")
-        bg = self.theme.hover if self._hover and self.line.detail else "transparent"
+        show = self._hover or self._open or self.kid_count > 0  # a folded group always shows its arrow
+        self.chevron.setText(("▴" if self._open else "▾") if show else "")
+        bg = self.theme.hover if self._hover and self.foldable else "transparent"
         self.setStyleSheet(f"#row {{ background:{bg}; border-radius:6px; }}")
 
     def is_open(self) -> bool:
         return self._open
 
     def set_open(self, value: bool) -> None:
-        if not self.line.detail:
+        if not self.foldable:
             return
         self._open = value
         self.detail.setVisible(value)
