@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -141,7 +142,10 @@ def test_probe_up_down_slow_500_mixed(server: ThreadingHTTPServer) -> None:
     with __import__("socket").socket() as s:
         s.bind(("127.0.0.1", 0))
         dead = s.getsockname()[1]
-    assert http.probe(f"http://127.0.0.1:{dead}/", 1)["error"] == "connection refused or no route"
+    refused = http.probe(f"http://127.0.0.1:{dead}/", 1)
+    # Windows retries a refused localhost connect for ~2 s, so there it ends as a timeout; both mean "down, no answer"
+    expected = {"connection refused or no route"} | ({"no answer in 1 s"} if sys.platform == "win32" else set())
+    assert not refused["up"] and refused["error"] in expected
     res = http.probe_all([("a", f"127.0.0.1:{dead}"), ("b", f"127.0.0.1:{port}")], "/health", 1)
     assert [r["up"] for r in res] == [False, True]
 
