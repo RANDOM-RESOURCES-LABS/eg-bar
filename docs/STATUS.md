@@ -1,6 +1,15 @@
 # EG Bar 2 status
 
-## HANDOFF 2026-12-11: built, tested, packaged; pushed and v2.0.0 tagged (release built by CI)
+## HANDOFF 2026-12-11 (later): v2.0.0 released
+- Release https://github.com/RANDOM-RESOURCES-LABS/eg-bar/releases/tag/v2.0.0 : Mac zip 38 MB, Windows installer
+  34 MB, Linux tar.gz 80 MB, SHA256SUMS. CI green on all three OSes; each build passed its smoke run (`--once`, `--snapshot`).
+- Fixed on the way: unused import (CI lint); Windows refused-connect test (Windows times out instead of refusing);
+  the windowed Windows build crashed on `--once` (no stdout) and its error dialog hung CI for hours -> `--out FILE`,
+  no stdout needed, error dialogs off, `os._exit` after the answer, smoke runs capped at 3 min, job 30 min.
+- Still the old Swift EG Bar in the menu bar. Next: `scripts/install.sh` on this Mac (owner's look), then
+  `scripts\install.ps1` on Windows, then retire the old one (README pointer, GENERAL map).
+
+## HANDOFF 2026-12-11: built, tested, packaged; pushed and v2.0.0 tagged (superseded: release done, see above)
 - **State:** all code committed on `main` and pushed to `RANDOM-RESOURCES-LABS/eg-bar`; tag `v2.0.0` pushed, which runs
   `release.yml` (Mac zip, Windows installer, Linux tar.gz, SHA256SUMS). Nothing installed on this Mac yet: the old Swift
   EG Bar (`EG-FORGE/mac/eg-bar`, LaunchAgent `com.eg.egbar`) is still the one running. Nothing put on EG-FORGE.
