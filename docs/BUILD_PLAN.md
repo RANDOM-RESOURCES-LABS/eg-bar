@@ -131,7 +131,7 @@ Missing key → that line says "key missing" with where to put it (clipboard met
   tray can't show text: coloured icon (normal / amber / red / stale) and the same text as the tooltip.
 - **Logo** (owner, 2026-12-11): "EG/" in square-cut terminal letters, dark on a green box, drawn in code
   (`ui/logo.py`). App icon on all three OSes (files from `scripts/make_icons.py` in `packaging/`), window icon, the
-  Windows/Linux tray (box takes the state colour), the Mac menu bar when nothing needs you.
+  Windows/Linux tray (box takes the state colour). Not in the Mac menu bar: it keeps the sparkles star (owner).
 - **Panel** (click the icon; frameless popup placed at `QSystemTrayIcon.geometry()`, 380 px wide, closes when focus
   leaves): header with Refresh; **Needs you**; **Heads up** (low balances, see below); **Proxies** (routes, local models, best model now); **Usage** (Claude
   plan, proxy per model, NVIDIA/Groq headroom, OpenCode today, DeepSeek); **Harnesses** (Claude Code, OpenCode, Agent
@@ -144,8 +144,28 @@ Missing key → that line says "key missing" with where to put it (clipboard met
   re-arms; "empty" ($0.00) is its own alert, so dismissing "low" still shows "empty". Dismissals live in
   `state.json` (`dismissed`). Lines running low (DeepSeek, Groq/Cerebras under 100 requests, Cohere at 75% of the
   month) get a small stack of four coins at the right of the row; the header pill says Watch.
-- **Settings**: start at login, intervals, thresholds (DeepSeek low, NVIDIA/min, plan %), sections on/off, EG-FORGE
-  host/IP/MAC, ssh host alias. Plain words, standard labels.
+- **What shows** (owner, 2026-12-11; `items.py`): one switch per item (AI proxy, local models, Claude plan, free
+  models, NVIDIA, Groq, Cerebras, Gemini, Cohere, Cloudflare, DeepSeek, Claude Code, OpenCode, Agent Deck, EG-FORGE,
+  Tailscale, recent events, and each harness CLI). An item is *found* once seen on this computer (installed tool,
+  key file, data from it, or a source answering with an error: something there but failing); found stays found
+  (`state.json` `found`). Shown = the owner's choice (`config.toml` `[show]`), else found and not put off; items
+  never found stay out of sight. Lines and problems carry their item, so a hidden item's problems neither show, nor
+  turn the bar red, nor make events; a section with nothing left disappears; the title drops C/NV when hidden.
+  - **First start** (`setup_done` false): a setup window lists what was found (ticked) and what was not (greyed,
+    "asks when it appears"); Save writes the choices; closing without Save asks again next start.
+  - **Found card** after setup: "X found. Show it?" with Show / Not now (hidden, asks again in a week, `state.json`
+    `later`) / Don't show again (off; Settings can turn it on), two at a time, the rest "Also found: … Choose in
+    Settings"; one system notification per new find.
+  - **Harness CLIs** (`sources/clis.py`): known programs (Codex CLI, Gemini CLI, Aider, Goose, Cursor Agent, Qwen
+    Code, Crush, Amp, Copilot CLI, Kimi CLI) plus **your own** (Settings > Your harnesses: name + program, e.g.
+    Random / `random`): installed on the PATH, and how many run (a Node/Python/Bun/Deno process counts by its
+    script name).
+- **Detachable panel**: drag the panel's header and let go: it stays open as a small always-on-top window where it
+  was dropped (does not close when you click elsewhere or open something). A click on the menu bar icon brings it
+  back under the bar as the popup; Esc closes it.
+- **Settings**: start at login, what shows (per item, "not found yet" marked), your harnesses, intervals,
+  thresholds (DeepSeek low, NVIDIA/min, plan %), EG-FORGE host/IP/MAC, ssh host alias. Plain words, standard labels.
+  `config.toml` version 2: a v1 section that was off turns its items off.
 - **One click to open**: Claude desktop session → Claude app; Claude terminal session inside Agent Deck →
   `agent-deck switch <id>`; other terminal session → terminal at its folder; OpenCode → OpenCode app (Mac
   `OpenCode EG.app`, Windows the installed OpenCode) or, for a session, a terminal running `opencode -s <id>` in its

@@ -8,17 +8,41 @@ from __future__ import annotations
 import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from egbar import money
+from egbar import items, money
 from egbar.config import Config
-from egbar.model import Action, Event, Level, Line, Link, Notice, Problem, Section, SourceResult, Status
+from egbar.model import (
+    Action,
+    Event,
+    ItemView,
+    Level,
+    Line,
+    Link,
+    Notice,
+    Problem,
+    Section,
+    SourceResult,
+    Status,
+)
 from egbar.state import State
 
 STALE_PLAN_S = 6 * 3600
 EVENTS_KEPT = 20
 TOP_UP = "https://platform.deepseek.com/top_up"
+LATER_S = 7 * 86400  # "Not now" on the Found card: ask again after a week
+MODEL_ITEMS = (  # line text start -> item, for the mixed Usage lines (anything else is a per-model line)
+    ("NVIDIA:", "nvidia"),
+    ("Groq:", "groq"),
+    ("Cerebras:", "cerebras"),
+    ("Gemini:", "gemini"),
+    ("Cohere:", "cohere"),
+    ("Cloudflare:", "cloudflare"),
+    ("Refused requests", "proxy"),
+    ("Proxy today", "proxy"),
+)
 
 NAMES = (  # upstream model id fragment -> name shown
     ("nemotron-3.5-super", "Nemotron 3.5 Super"),
@@ -200,6 +224,10 @@ def _counter(state: State, name: str, checked_at: float, miss: bool) -> int:
         return n
 
 
+def tag(key: str, lines: list[Line]) -> list[Line]:
+    return [replace(line, item=key) for line in lines]
+
+
 # ---------- the builder ----------
 class Builder:
     def __init__(self, results: dict[str, SourceResult], state: State, cfg: Config, now: float) -> None:
@@ -212,6 +240,91 @@ class Builder:
 
     def get(self, name: str) -> SourceResult:
         return self.r.get(name) or SourceResult.fail(name, "not checked yet")
+
+    # --- what shows (egbar.items) ---
+    _found: set[str] | None = None
+
+    def clis(self) -> list[dict[str, Any]]:
+        c = self.get("clis")
+        return list(c.data.get("tools", [])) if c.ok else []
+
+    def found_now(self) -> set[str]:
+        """Items seen in this check. A source that answered with an error counts too: the thing is there but failing
+        (EG-FORGE off, a crashed check), and that must show. Plain absence (not installed, no key, never used) does
+        not."""
+
+        def there(name: str, present: bool) -> bool:
+            r = self.get(name)
+            if r.ok:
+                return present
+            return r.error != "not checked yet" and "missing" not in r.error
+
+        out = {"events"}
+        lm, cp, t = (self.get(n) for n in ("local_models", "claude_plan", "tailscale"))
+        checks = [
+            ("proxy", there("proxy_routes", True)),
+            ("local_models", there("local_models", bool(lm.ok and lm.data.get("using")))),
+            ("claude_plan", there("claude_plan", bool(cp.ok and cp.data.get("age") is not None))),
+            ("deepseek", there("deepseek", True)),
+            ("forge", there("forge", self.forge_info() is not None)),
+            ("tailscale", there("tailscale", bool(t.ok and t.data.get("state") in ("on", "off")))),
+        ]
+        for key, src in (("claude_code", "claude_sessions"), ("opencode", "opencode"), ("agent_deck", "agent_deck")):
+            r = self.get(src)
+            checks.append((key, there(src, bool(r.ok and r.data.get("installed")))))
+        fm = self.fm()
+        checks += [
+            ("free_models", bool(fm["per"])),
+            ("nvidia", fm["nv_today"] > 0),
+            ("groq", fm["groq_left"] is not None or fm["groq_today"] > 0),
+            ("cerebras", fm["cb_left"] is not None or fm["cb_today"] > 0),
+            ("gemini", fm["gemini_today"] > 0),
+            ("cohere", isinstance((self.forge_info() or {}).get("cohere_month"), int)),
+            ("cloudflare", fm["cf_today"] > 0),
+        ]
+        out |= {key for key, seen in checks if seen}
+        for tool in self.clis():
+            if tool["installed"] or tool["running"]:
+                out.add(items.cli_key(tool["program"]))
+        return out
+
+    def found(self) -> set[str]:
+        """Items ever seen on this computer (kept in the state file, so a tool that is briefly away stays found)."""
+        if self._found is None:
+            try:
+                now = self.found_now()
+            except Exception:  # bad data in one source must not hide everything
+                now = set()
+            with self.state.lock:
+                seen = set(self.state.get("found", [])) | now
+                self.state.set("found", sorted(seen))
+            self._found = seen
+        return self._found
+
+    def later(self, key: str) -> bool:
+        until = self.state.get("later", {}).get(key)
+        return isinstance(until, (int, float)) and until > self.now
+
+    def asking(self, key: str) -> bool:
+        return self.cfg.setup_done and key in self.found() and key not in self.cfg.show and not self.later(key)
+
+    def shown(self, key: str) -> bool:
+        if key in self.cfg.show:
+            return self.cfg.show[key]
+        if key not in self.found():
+            return False
+        return not self.later(key)
+
+    def item_views(self) -> list[ItemView]:
+        found = self.found()
+        rows = [(i.key, i.name, i.section, i.about) for i in items.ITEMS]
+        custom = {h.program for h in self.cfg.harnesses}
+        for tool in self.clis():
+            key = items.cli_key(tool["program"])
+            if tool["program"] in custom or key in found or key in self.cfg.show:
+                about = "Your own harness" if tool["program"] in custom else "Command-line harness"
+                rows.append((key, tool["name"], "harnesses", f"{about} ({tool['program']})"))
+        return [ItemView(k, n, sec, about, k in found, self.shown(k), self.asking(k)) for k, n, sec, about in rows]
 
     # --- shared facts ---
     def http_ok(self) -> bool | None:
@@ -311,7 +424,7 @@ class Builder:
         """Low balances: an alert in the panel the owner can dismiss, not a problem (the menu bar stays as it is).
         Empty is its own key, so dismissing 'low' still shows 'empty' when it gets there."""
         ds = self.get("deepseek")
-        if not ds.ok:
+        if not ds.ok or not self.shown("deepseek"):
             return
         bal = ds.data["balance"]
         if not bal < self.cfg.thresholds.deepseek_low_dec():
@@ -357,7 +470,7 @@ class Builder:
                 )
         lm = self.get("local_models")
         if not lm.ok:
-            lines.append(Line(f"Local models: unknown ({lm.error})", "quiet"))
+            lines.append(Line(f"Local models: unknown ({lm.error})", "quiet", item="local_models"))
         else:
             routes = lm.data.get("routes", [])
             detail = " · ".join(
@@ -365,11 +478,13 @@ class Builder:
                 for r in routes
             )
             if lm.data.get("using"):
-                lines.append(Line(f"Local models (router :8080): up via {lm.data['using']}", "good", detail))
+                lines.append(
+                    Line(f"Local models (router :8080): up via {lm.data['using']}", "good", detail, item="local_models")
+                )
             else:
-                lines.append(Line("Local models (router :8080): not answering", "warn", detail))
+                lines.append(Line("Local models (router :8080): not answering", "warn", detail, item="local_models"))
         lines.append(self.best_now())
-        return Section("proxies", "Proxies", lines)
+        return Section("proxies", "Proxies", [replace(line, item=line.item or "proxy") for line in lines])
 
     def best_now(self) -> Line:
         fm = self.fm()
@@ -442,6 +557,14 @@ class Builder:
         ]
 
     def model_lines(self) -> list[Line]:
+        """Usage lines from the proxy log, each tagged with its item (provider, per-model calls, proxy totals)."""
+
+        def item_of(text: str) -> str:
+            return next((key for start, key in MODEL_ITEMS if text.startswith(start)), "free_models")
+
+        return [replace(line, item=item_of(line.text)) for line in self._model_lines()]
+
+    def _model_lines(self) -> list[Line]:
         fm = self.fm()
         th = self.cfg.thresholds
         lines: list[Line] = []
@@ -606,10 +729,10 @@ class Builder:
         ]
 
     def usage(self) -> Section:
-        lines = self.plan_lines()
+        lines = tag("claude_plan", self.plan_lines())
         lines += self.model_lines()
-        lines += self.opencode_usage_lines()
-        lines += self.deepseek_lines()
+        lines += tag("opencode", self.opencode_usage_lines())
+        lines += tag("deepseek", self.deepseek_lines())
         return Section("usage", "Usage", lines)
 
     def harnesses(self, forge_up: bool, grace: bool) -> Section:
@@ -650,6 +773,7 @@ class Builder:
                     )
                 )
 
+        n_claude = len(lines)
         oc = self.get("opencode")
         if not oc.ok:
             lines.append(Line(f"OpenCode: unknown ({oc.error})", "quiet"))
@@ -691,6 +815,7 @@ class Builder:
                         )
                     )
 
+        n_opencode = len(lines)
         if not ad.ok:
             lines.append(Line(f"Agent Deck: unknown ({ad.error})", "quiet"))
         elif ad.data.get("installed"):
@@ -711,6 +836,7 @@ class Builder:
                     )
                 )
 
+        n_deck = len(lines)
         ctrl = Action("url", self.cfg.forge.ctrl_url, label="EG CTRL")
         if forge_up:
             lines.append(Line("EG-FORGE: reachable", "good", "Read-only health check over ssh every minute.", ctrl))
@@ -720,7 +846,42 @@ class Builder:
             f = self.get("forge")
             reason = (f.error or "unknown").removeprefix("EG-FORGE ")
             lines.append(Line(f"EG-FORGE: {reason}", "bad" if f.error != "not checked yet" else "quiet", action=ctrl))
-        return Section("harnesses", "Harnesses", lines)
+        keys = (
+            ["claude_code"] * n_claude
+            + ["opencode"] * (n_opencode - n_claude)
+            + ["agent_deck"] * (n_deck - n_opencode)
+            + ["forge"] * (len(lines) - n_deck)
+        )
+        lines = [replace(line, item=key) for line, key in zip(lines, keys, strict=True)]
+        return Section("harnesses", "Harnesses", lines + self.cli_lines())
+
+    def cli_lines(self) -> list[Line]:
+        """Other harnesses by program name: the known command-line tools and the owner's own."""
+        c = self.get("clis")
+        if not c.ok:
+            custom = [h.name for h in self.cfg.harnesses]
+            if not custom:
+                return []
+            return [Line(f"Other harnesses: unknown ({c.error})", "quiet", ", ".join(custom))]
+        lines = []
+        for t in self.clis():
+            n = int(t["running"])
+            where = t["path"] or "not found on this computer"
+            if n:
+                text, level = f"{t['name']}: {n} running", "good"
+            elif t["installed"]:
+                text, level = f"{t['name']}: not running", "plain"
+            else:
+                text, level = f"{t['name']}: not installed", "quiet"
+            lines.append(
+                Line(
+                    text,
+                    level,
+                    f"Watched by its program name '{t['program']}' · {where}",
+                    item=items.cli_key(t["program"]),
+                )
+            )
+        return lines
 
     def forge(self, grace: bool) -> Section:
         f = self.get("forge")
@@ -753,7 +914,7 @@ class Builder:
                     f"{plural(info['running'], 'container')} running · disk {info['disk']}% · {info['ram_gb']} GB free"
                 ),
             ]
-        return Section("forge", "EG-FORGE", lines)
+        return Section("forge", "EG-FORGE", tag("forge", lines))
 
     def this_computer(self) -> Section:
         t = self.get("tailscale")
@@ -765,7 +926,7 @@ class Builder:
             line = Line("Tailscale: off", "warn", "Off: EG-FORGE and the free models only work on the home network.")
         else:
             line = Line("Tailscale: not installed", "quiet")
-        return Section("this_computer", "This computer", [line])
+        return Section("this_computer", "This computer", tag("tailscale", [line]))
 
     def update_action(self) -> Action | None:
         u = self.get("update_check")
@@ -807,55 +968,78 @@ def dismiss(state: State, key: str) -> None:
     state.save()
 
 
+def put_off(state: State, key: str, now: float | None = None) -> None:
+    """'Not now' on the Found card: hide the item and ask again in a week."""
+    now = time.time() if now is None else now
+    with state.lock:
+        later = dict(state.get("later", {}))
+        later[key] = now + LATER_S
+        state.set("later", later)
+    state.save()
+
+
+def _problem_item(p: Problem) -> str:
+    """Every problem from find_problems is about EG-FORGE, except this computer not reaching the proxy."""
+    return "proxy" if p.text.startswith("Proxy is up on the server") else "forge"
+
+
 def build(results: dict[str, SourceResult], state: State, cfg: Config, now: float | None = None) -> Status:
     now = time.time() if now is None else now
     b = Builder(results, state, cfg, now)
     try:
         forge_up, grace = b.find_problems()
+        b.problems = [replace(p, item=p.item or _problem_item(p)) for p in b.problems]
     except Exception as e:
         forge_up, grace = False, False
         b.problems.append(Problem(f"Status check failed: {type(e).__name__}", "Run: egbar --text"))
+    problems = [p for p in b.problems if not p.item or b.shown(p.item)]
     try:
         b.find_notices()
     except Exception as e:  # a notice is a nicety: bad data there must not cost the rest
         b.notices = [Notice("notice_failed", f"Balance check could not be shown ({type(e).__name__})")]
     notices = shown_notices(state, b.notices)
-    events = record_events(state, b.problems, now)
-    sec = cfg.sections
+    events = record_events(state, problems, now)
     sections: list[Section] = []
-    if sec.proxies:
-        sections.append(_guard("proxies", "Proxies", b.proxies))
-    if sec.usage:
-        sections.append(_guard("usage", "Usage", b.usage))
-    if sec.harnesses:
-        sections.append(_guard("harnesses", "Harnesses", lambda: b.harnesses(forge_up, grace)))
-    if sec.forge:
-        sections.append(_guard("forge", "EG-FORGE", lambda: b.forge(grace)))
-    if sec.this_computer:
-        sections.append(_guard("this_computer", "This computer", b.this_computer))
+    for key, fn in (
+        ("proxies", b.proxies),
+        ("usage", b.usage),
+        ("harnesses", lambda: b.harnesses(forge_up, grace)),
+        ("forge", lambda: b.forge(grace)),
+        ("this_computer", b.this_computer),
+    ):
+        sec = _guard(key, items.SECTIONS[key], fn)
+        lines = [line for line in sec.lines if not line.item or b.shown(line.item)]
+        if lines:
+            sections.append(Section(sec.key, sec.title, lines))
     update = b.update_action()
 
-    try:
-        nv = b.fm()["nv_today"]
-        title = f"NV {nv}"
-    except Exception:
-        title = "EG"
+    title_bits = []
     cp = b.get("claude_plan")
     plan = cp.data.get("plan", {}) if cp.ok else {}
     age = cp.data.get("age") if cp.ok else None
-    fresh = age is not None and age < STALE_PLAN_S
+    fresh = age is not None and age < STALE_PLAN_S and b.shown("claude_plan")
     if fresh and "five_hour" in plan:
-        title = f"C {plan['five_hour']}% · {title}"
+        title_bits.append(f"C {plan['five_hour']}%")
+    try:
+        if b.shown("nvidia") or "nvidia" not in b.found():  # NV 0 until NVIDIA is first used
+            title_bits.append(f"NV {b.fm()['nv_today']}")
+    except Exception:
+        pass
+    title = " · ".join(title_bits) or "EG"
     worst = max(plan.values()) if fresh and plan else 0
-    level: Level = "bad" if b.problems else pct_level(worst, cfg)
+    level: Level = "bad" if problems else pct_level(worst, cfg)
+    try:
+        views = b.item_views()
+    except Exception:
+        views = []
     state.save()
     f = cfg.forge
     return Status(
         ts=now,
         title=title,
         level=level,
-        problems=b.problems,
-        events=events if sec.events else [],
+        problems=problems,
+        events=events if b.shown("events") else [],
         sections=sections,
         forge_up=forge_up,
         links=[
@@ -866,4 +1050,5 @@ def build(results: dict[str, SourceResult], state: State, cfg: Config, now: floa
         ],
         update=update,
         notices=notices,
+        items=views,
     )

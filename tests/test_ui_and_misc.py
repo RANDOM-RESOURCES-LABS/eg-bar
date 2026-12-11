@@ -88,11 +88,15 @@ def test_app_menu_and_refresh_wired(qtbot, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(app_mod, "make_tray", lambda menu: None)
     monkeypatch.setattr(app_mod.QMessageBox, "information", lambda *a, **k: None)
     monkeypatch.setattr(app_mod.Collector, "refresh", lambda self, force=False, only=None: status())
+    opened: list[int] = []
+    monkeypatch.setattr(app_mod.SetupDialog, "exec", lambda self: opened.append(1) or 0)  # closed without Save
     bar = app_mod.EGBar(app_mod.QApplication.instance())  # type: ignore[arg-type]
     labels = [a.text() for a in bar.menu.actions()]
     assert labels == ["Refresh", "Open panel", "Wake EG-FORGE", "Settings", "Quit"]
     qtbot.waitUntil(lambda: bar.status is not None, timeout=5000)
     assert bar.status is not None and bar.status.title.startswith("C 30%")
+    qtbot.waitUntil(lambda: bool(opened), timeout=5000)  # first start: the setup window opens
+    assert not bar.cfg.setup_done  # closed without Save: asks again next start
     bar.timer.stop()
     bar.panel.close()
 

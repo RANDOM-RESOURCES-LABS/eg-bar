@@ -285,12 +285,13 @@ def test_harness_clicks(state: State) -> None:
     assert acts["term · idle"].kind == "terminal" and acts["term · idle"].cwd == "/z"
 
 
-def test_sections_can_be_turned_off(state: State) -> None:
+def test_items_can_be_turned_off_and_empty_sections_go(state: State) -> None:
     cfg = Config()
-    cfg.sections.usage = False
-    cfg.sections.events = False
+    usage_items = [i.key for i in rules.items.ITEMS if i.section == "usage"]
+    cfg.show = dict.fromkeys(usage_items, False) | {"events": False}
     s = build(healthy_results(), state, cfg)
     assert "usage" not in [x.key for x in s.sections]
+    assert "proxies" in [x.key for x in s.sections]  # positive control
 
 
 def test_update_available(state: State) -> None:
@@ -317,6 +318,7 @@ def test_plan_is_one_line_with_a_meter_and_quiet_when_stale(state: State) -> Non
 
 
 def test_idle_counters_are_left_out(state: State) -> None:
+    state.set("found", ["free_models"])  # free models were seen before; none called yet today
     usage = next(x for x in build(healthy_results(), state).sections if x.key == "usage")
     text = [ln.text for ln in usage.lines]
     assert not any(t.startswith(("Groq:", "Proxy today:")) for t in text)

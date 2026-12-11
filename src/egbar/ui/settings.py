@@ -1,5 +1,6 @@
-"""Settings window: start at login, how often each part is checked, alert levels, parts shown, EG-FORGE address.
-Plain words, standard buttons (Save / Cancel). Saved to config.toml atomically."""
+"""Settings window: start at login, what shows (one switch per item), your own harnesses, alert levels, how often
+each part is checked, EG-FORGE address. Plain words, standard buttons (Save / Cancel). Saved to config.toml
+atomically."""
 
 from __future__ import annotations
 
@@ -9,23 +10,26 @@ from copy import deepcopy
 from dataclasses import fields
 from decimal import Decimal, InvalidOperation
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
-from egbar import platform
-from egbar.config import Config
+from egbar import items, platform
+from egbar.config import Config, Harness
+from egbar.model import ItemView
 
 INTERVAL_NAMES = {
     "proxy_routes": "Proxy routes",
@@ -37,17 +41,10 @@ INTERVAL_NAMES = {
     "opencode": "OpenCode",
     "opencode_usage": "OpenCode use today",
     "agent_deck": "Agent Deck",
+    "clis": "Other harnesses",
     "deepseek": "DeepSeek balance",
     "tailscale": "Tailscale",
     "update_check": "Update check",
-}
-SECTION_NAMES = {
-    "proxies": "Proxies",
-    "usage": "Usage",
-    "harnesses": "Harnesses",
-    "forge": "EG-FORGE",
-    "this_computer": "This computer",
-    "events": "Recent events",
 }
 FORGE_NAMES = {
     "ssh_host": "ssh name",
@@ -82,6 +79,15 @@ def validate(cfg: Config) -> str:
         return "Low memory must be a number of GB like 1.0."
     if t.plan_warn >= t.plan_bad:
         return "Claude plan: the amber level must be below the red level."
+    programs: set[str] = set()
+    for h in cfg.harnesses:
+        if not h.name or len(h.name) > 40:
+            return "Each of your harnesses needs a name of up to 40 letters."
+        if not items.PROGRAM.match(h.program):
+            return f"{h.name}: the program is the name you type to start it, like random (no spaces or slashes)."
+        if h.program in programs:
+            return f"The program {h.program} is listed twice under Your harnesses."
+        programs.add(h.program)
     f = cfg.forge
     if not SSH_NAME.match(f.ssh_host):
         return "The ssh name may use letters, digits, dot, dash and underscore only."
@@ -101,11 +107,20 @@ def validate(cfg: Config) -> str:
     return ""
 
 
+def item_rows(views: list[ItemView]) -> list[ItemView]:
+    """Every item in section order; without a check yet, the built-in list (nothing found)."""
+    if not views:
+        views = [ItemView(i.key, i.name, i.section, i.about, False, False, False) for i in items.ITEMS]
+    order = list(items.SECTIONS)
+    return sorted(views, key=lambda v: order.index(v.section) if v.section in order else len(order))
+
+
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: Config, parent: QWidget | None = None) -> None:
+    def __init__(self, cfg: Config, views: list[ItemView] | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("EG Bar settings")
         self.cfg = deepcopy(cfg)
+        self.views = item_rows(views or [])
         self.result_cfg: Config | None = None
         self.autostart_changed: bool | None = None
 
@@ -125,19 +140,42 @@ class SettingsDialog(QDialog):
             n.setWordWrap(True)
             v.addWidget(n)
 
-        g = QGroupBox("Parts shown")
-        gl = QHBoxLayout(g)
-        self.sections: dict[str, QCheckBox] = {}
-        col = QVBoxLayout()
-        for i, (key, label) in enumerate(SECTION_NAMES.items()):
-            cb = QCheckBox(label)
-            cb.setChecked(getattr(self.cfg.sections, key))
-            self.sections[key] = cb
-            col.addWidget(cb)
-            if i == 2:
-                gl.addLayout(col)
-                col = QVBoxLayout()
-        gl.addLayout(col)
+        g = QGroupBox("What shows")
+        gl = QVBoxLayout(g)
+        self.shows: dict[str, tuple[QCheckBox, bool]] = {}  # key -> (switch, shown when the window opened)
+        section = ""
+        for view in self.views:
+            if view.section != section:
+                section = view.section
+                head = QLabel(items.SECTIONS.get(section, section))
+                head.setStyleSheet("font-weight:600; margin-top:4px;")
+                gl.addWidget(head)
+            cb = QCheckBox(view.name if view.found else f"{view.name} (not found yet)")
+            cb.setToolTip(view.about)
+            cb.setChecked(view.shown)
+            self.shows[view.key] = (cb, view.shown)
+            gl.addWidget(cb)
+        v.addWidget(g)
+
+        g = QGroupBox("Your harnesses")
+        hl = QVBoxLayout(g)
+        note = QLabel(
+            "A harness of your own: its name and the program it runs as (what you type to start it, like random). "
+            "EG Bar shows how many are running."
+        )
+        note.setWordWrap(True)
+        hl.addWidget(note)
+        self.harness_grid = QGridLayout()
+        self.harness_grid.addWidget(QLabel("Name"), 0, 0)
+        self.harness_grid.addWidget(QLabel("Program"), 0, 1)
+        hl.addLayout(self.harness_grid)
+        self.harness_rows: list[tuple[QLineEdit, QLineEdit, QPushButton]] = []
+        self._grid_row = 0
+        for h in self.cfg.harnesses:
+            self._add_harness(h.name, h.program)
+        add = QPushButton("Add harness")
+        add.clicked.connect(lambda: self._add_harness("", ""))
+        hl.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
         v.addWidget(g)
 
         g = QGroupBox("Alert levels")
@@ -194,6 +232,28 @@ class SettingsDialog(QDialog):
         outer.addWidget(buttons)
         self.resize(460, 640)
 
+    def _add_harness(self, name: str, program: str) -> None:
+        self._grid_row += 1  # grid rows are never reused, so a removed row leaves no clash
+        row = self._grid_row
+        n, p = QLineEdit(name), QLineEdit(program)
+        n.setPlaceholderText("Random")
+        p.setPlaceholderText("random")
+        remove = QPushButton("Remove")
+        self.harness_rows.append((n, p, remove))
+        remove.clicked.connect(lambda: self._remove_harness(n))
+        self.harness_grid.addWidget(n, row, 0)
+        self.harness_grid.addWidget(p, row, 1)
+        self.harness_grid.addWidget(remove, row, 2)
+
+    def _remove_harness(self, name_edit: QLineEdit) -> None:
+        for row in self.harness_rows:
+            if row[0] is name_edit:
+                for w in row:
+                    w.hide()
+                    w.deleteLater()
+                self.harness_rows.remove(row)
+                return
+
     @staticmethod
     def _spin(value: int, lo: int, hi: int, suffix: str = "") -> QSpinBox:
         sb = QSpinBox()
@@ -204,8 +264,14 @@ class SettingsDialog(QDialog):
 
     def collect(self) -> Config:
         c = deepcopy(self.cfg)
-        for key, cb in self.sections.items():
-            setattr(c.sections, key, cb.isChecked())
+        for key, (cb, was) in self.shows.items():
+            if key in c.show or cb.isChecked() != was:  # untouched new finds stay undecided: the Found card asks
+                c.show[key] = cb.isChecked()
+        c.harnesses = [
+            Harness(n.text().strip(), p.text().strip())
+            for n, p, _ in self.harness_rows
+            if n.text().strip() or p.text().strip()
+        ]
         t = c.thresholds
         t.deepseek_low = self.deepseek_low.text().strip()
         t.nvidia_rpm = self.nvidia.value()

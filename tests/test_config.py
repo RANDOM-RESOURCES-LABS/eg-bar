@@ -19,7 +19,9 @@ def test_missing_file_gives_defaults() -> None:
 def test_save_then_load_round_trip() -> None:
     cfg = Config()
     cfg.intervals.forge = 120
-    cfg.sections.usage = False
+    cfg.show = {"deepseek": False, "cli:random": True}
+    cfg.setup_done = True
+    cfg.harnesses = [config.Harness("Random", "random")]
     cfg.forge.ssh_host = "forge2"
     config.save(cfg)
     loaded, warning = config.load()
@@ -40,14 +42,29 @@ def test_bad_values_fall_back_to_defaults_one_by_one() -> None:
     p = Path(os.environ["EGBAR_HOME"]) / "config.toml"
     p.parent.mkdir(parents=True)
     p.write_text(
-        'version = 1\n[intervals]\nforge = -5\nopencode = 99\n[sections]\nusage = "yes"\nforge = false\n',
+        'version = 2\nsetup_done = "yes"\n[intervals]\nforge = -5\nopencode = 99\n'
+        '[show]\nusage = true\nforge = "no"\ndeepseek = false\n"cli:bad name" = true\n'
+        '[[harnesses]]\nname = "Random"\nprogram = "random"\n'
+        '[[harnesses]]\nname = "Again"\nprogram = "random"\n'
+        '[[harnesses]]\nname = "Shell"\nprogram = "rm -rf /"\n',
         encoding="utf-8",
     )
     cfg, _ = config.load()
     assert cfg.intervals.forge == 60  # negative refused
     assert cfg.intervals.opencode == 99  # good value kept (positive control)
-    assert cfg.sections.usage is True  # wrong type refused
-    assert cfg.sections.forge is False
+    assert cfg.setup_done is False  # wrong type refused
+    assert cfg.show == {"deepseek": False}  # unknown item, wrong type and a bad program name left out
+    assert cfg.harnesses == [config.Harness("Random", "random")]  # duplicate and unsafe program refused
+
+
+def test_version_1_sections_become_item_switches() -> None:
+    p = Path(os.environ["EGBAR_HOME"]) / "config.toml"
+    p.parent.mkdir(parents=True)
+    p.write_text("version = 1\n[sections]\nusage = false\nforge = true\n", encoding="utf-8")
+    cfg, _ = config.load()
+    assert cfg.show["deepseek"] is False and cfg.show["groq"] is False  # Usage was off: its items are off
+    assert "forge" not in cfg.show and "proxy" not in cfg.show  # sections that were on: undecided
+    assert cfg.setup_done is False
 
 
 def test_upgrade_from_version_0() -> None:

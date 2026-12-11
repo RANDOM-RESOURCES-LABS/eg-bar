@@ -1,0 +1,260 @@
+"""What shows: items found, the Found card (Show / Not now / Don't show again), first-start setup, Settings switches,
+your own harnesses by program name, and dragging the panel off the menu bar."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QPushButton, QWidget
+
+from egbar import config, rules
+from egbar.config import Config, Harness
+from egbar.model import SourceResult
+from egbar.sources import Context, clis
+from egbar.state import State
+from egbar.ui import settings as settings_ui
+from egbar.ui.panel import Panel
+from egbar.ui.setup import SetupDialog
+from tests.conftest import healthy_results, ok
+
+
+def with_tool(installed: bool = True, running: int = 0, program: str = "random", custom: bool = True):
+    r = healthy_results()
+    r["clis"] = ok(
+        "clis",
+        tools=[
+            {
+                "program": program,
+                "name": "Random",
+                "custom": custom,
+                "installed": installed,
+                "path": f"/usr/local/bin/{program}" if installed else "",
+                "running": running,
+            }
+        ],
+    )
+    return r
+
+
+def view(status: rules.Status, key: str):
+    return next(i for i in status.items if i.key == key)
+
+
+def lines(status: rules.Status) -> list[str]:
+    return [ln.text for sec in status.sections for ln in sec.lines]
+
+
+def done() -> Config:
+    cfg = Config()
+    cfg.setup_done = True
+    return cfg
+
+
+# ---------- rules ----------
+def test_before_setup_found_items_show_and_nothing_asks(state: State) -> None:
+    s = rules.build(with_tool(running=2), state, Config())
+    v = view(s, "cli:random")
+    assert v.found and v.shown and not v.asking
+    assert "Random: 2 running" in lines(s)
+
+
+def test_after_setup_a_new_find_shows_and_asks(state: State) -> None:
+    s = rules.build(with_tool(), state, done())
+    v = view(s, "cli:random")
+    assert v.asking and v.shown
+    assert "Random: not running" in lines(s)
+
+
+def test_never_found_items_stay_out_of_sight(state: State) -> None:
+    s = rules.build(healthy_results(), state, done())
+    v = view(s, "agent_deck")  # healthy fixture: not installed
+    assert not v.found and not v.shown and not v.asking
+    assert not any(t.startswith("Agent Deck") for t in lines(s))
+
+
+def test_show_and_dont_show_again_are_kept(state: State) -> None:
+    cfg = done()
+    cfg.show["cli:random"] = False
+    s = rules.build(with_tool(running=1), state, cfg)
+    assert not view(s, "cli:random").asking and "Random: 1 running" not in lines(s)
+    cfg.show["cli:random"] = True
+    s = rules.build(with_tool(running=1), state, cfg)
+    assert "Random: 1 running" in lines(s)
+
+
+def test_not_now_hides_for_a_week_then_asks_again(state: State) -> None:
+    now = time.time()
+    rules.put_off(state, "cli:random", now=now)
+    s = rules.build(with_tool(), state, done(), now=now + 3600)
+    v = view(s, "cli:random")
+    assert not v.shown and not v.asking
+    s = rules.build(with_tool(), state, done(), now=now + rules.LATER_S + 1)
+    assert view(s, "cli:random").asking
+
+
+def test_found_is_remembered_when_a_tool_goes_away(state: State) -> None:
+    cfg = done()
+    cfg.show["cli:random"] = True
+    rules.build(with_tool(), state, cfg)
+    s = rules.build(with_tool(installed=False), state, cfg)
+    assert view(s, "cli:random").found
+    assert "Random: not installed" in lines(s)
+
+
+def test_a_failing_source_counts_as_found_so_its_trouble_shows(state: State) -> None:
+    r = healthy_results()
+    r["forge"] = SourceResult.fail("forge", "EG-FORGE is off or unreachable", rows=[])
+    r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)
+    s = rules.build(r, state, done())
+    assert view(s, "forge").found and s.problems
+
+
+def test_hidden_item_hides_its_problem_and_event(state: State) -> None:
+    r = healthy_results()
+    r["forge"] = SourceResult.fail("forge", "EG-FORGE is off or unreachable", rows=[])
+    r["proxy_routes"] = ok("proxy_routes", routes=[], using=None)
+    cfg = done()
+    cfg.show["forge"] = False
+    s = rules.build(r, state, cfg)
+    assert s.problems == [] and s.level != "bad" and s.events == []
+    assert not any(t.startswith("EG-FORGE") for t in lines(s))
+
+
+def test_title_follows_what_shows(state: State) -> None:
+    cfg = done()
+    cfg.show["claude_plan"] = False
+    assert not rules.build(healthy_results(), state, cfg).title.startswith("C ")
+
+
+def test_missing_key_is_not_found(state: State) -> None:
+    r = healthy_results()
+    r["deepseek"] = SourceResult.fail("deepseek", "key missing: put it in ~/.config/opencode/deepseek.key")
+    s = rules.build(r, State(), done())
+    assert not view(s, "deepseek").found
+
+
+# ---------- the clis source ----------
+@pytest.mark.parametrize(
+    ("name", "cmdline", "expect"),
+    [
+        ("random", ["/usr/local/bin/random"], "random"),
+        ("node", ["node", "/usr/local/lib/node_modules/x/bin/gemini.js", "--yolo"], "gemini"),
+        ("python3.13", ["python3.13", "/home/u/.local/bin/aider"], "aider"),
+        ("codex.exe", [r"C:\tools\codex.exe"], "codex"),
+    ],
+)
+def test_program_names_match(name: str, cmdline: list[str], expect: str) -> None:
+    assert expect in clis.program_of(name, cmdline)
+
+
+def test_interpreter_flags_are_not_taken_for_the_script() -> None:
+    assert "-m" not in clis.program_of("python3", ["python3", "-m", "http.server"])
+
+
+def test_own_harness_is_watched(ctx: Context, isolated, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = isolated / "bin" / "random"
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    ctx.config.harnesses = [Harness("Random", "random")]
+    monkeypatch.setattr(clis, "running_counts", lambda programs: dict.fromkeys(programs, 0) | {"random": 3})
+    r = clis.check(ctx)
+    me = next(t for t in r.data["tools"] if t["program"] == "random")
+    assert me["installed"] and me["running"] == 3 and me["custom"] and me["name"] == "Random"
+
+
+# ---------- screens ----------
+def test_found_card_buttons_send_the_choice(qtbot, state: State) -> None:
+    panel = Panel(popup=False)
+    qtbot.addWidget(panel)
+    cfg = done()
+    cfg.show = {i.key: True for i in rules.items.ITEMS}  # everything decided but the new harness
+    panel.set_status(rules.build(with_tool(), state, cfg), stale=False, busy=False)
+    assert panel.content is not None
+    buttons = {b.text(): b for b in panel.content.findChildren(QPushButton)}
+    assert {"Show", "Not now", "Don't show again"} <= set(buttons)
+    for label, choice in (("Show", "show"), ("Not now", "later"), ("Don't show again", "never")):
+        with qtbot.waitSignal(panel.choice_requested) as sig:
+            buttons[label].click()
+        assert sig.args == ["cli:random", choice]
+
+
+def test_found_card_asks_two_at_a_time_and_points_to_settings(qtbot, state: State) -> None:
+    panel = Panel(popup=False)
+    qtbot.addWidget(panel)
+    s = rules.build(with_tool(), state, done())  # nothing decided yet: many asks at once
+    assert sum(i.asking for i in s.items) > 2
+    panel.set_status(s, stale=False, busy=False)
+    assert panel.content is not None
+    buttons = [b.text() for b in panel.content.findChildren(QPushButton)]
+    assert buttons.count("Show") == 2 and "Choose in Settings" in buttons
+
+
+def test_setup_lists_found_ticked_and_saves_choices(qtbot, state: State) -> None:
+    s = rules.build(with_tool(), state, Config())
+    dlg = SetupDialog(s.items)
+    qtbot.addWidget(dlg)
+    assert dlg.boxes["cli:random"].isChecked() and "agent_deck" not in dlg.boxes  # not found: greyed list only
+    dlg.boxes["cli:random"].setChecked(False)
+    dlg._save()
+    assert dlg.choices["cli:random"] is False and dlg.choices["proxy"] is True
+
+
+def test_settings_keeps_untouched_new_finds_undecided(qtbot, state: State) -> None:
+    cfg = done()
+    s = rules.build(with_tool(), state, cfg)
+    d = settings_ui.SettingsDialog(cfg, s.items)
+    qtbot.addWidget(d)
+    d.shows["tailscale"][0].setChecked(False)
+    c = d.collect()
+    assert c.show == {"tailscale": False}  # random untouched: the Found card still asks
+
+
+def test_settings_own_harness_rows_and_checks(qtbot) -> None:
+    d = settings_ui.SettingsDialog(Config())
+    qtbot.addWidget(d)
+    d._add_harness("Random", "random")
+    d._add_harness("Twice", "random")
+    c = d.collect()
+    assert [h.program for h in c.harnesses] == ["random", "random"]
+    assert "twice" in settings_ui.validate(c)
+    d._remove_harness(d.harness_rows[1][0])
+    d._add_harness("Bad", "rm -rf /")
+    assert "program" in settings_ui.validate(d.collect())
+    d._remove_harness(d.harness_rows[1][0])
+    c = d.collect()
+    assert settings_ui.validate(c) == "" and c.harnesses == [Harness("Random", "random")]
+    config.save(c)
+    assert config.load()[0].harnesses == [Harness("Random", "random")]
+
+
+def test_dragging_the_header_detaches_the_panel(qtbot, state: State) -> None:
+    panel = Panel(popup=True)
+    qtbot.addWidget(panel)
+    panel.set_status(rules.build(healthy_results(), state, Config()), stale=False, busy=False)
+    panel.show()
+    head = panel.findChild(QWidget, "head")
+    assert head is not None
+    start = panel.pos()
+    QTest.mousePress(head, Qt.MouseButton.LeftButton, pos=QPoint(20, 10))
+    QTest.mouseMove(head, QPoint(80, 60))
+    QTest.mouseRelease(head, Qt.MouseButton.LeftButton, pos=QPoint(80, 60))
+    assert panel.detached and panel.isVisible() and panel.pos() != start
+    assert bool(panel.windowFlags() & Qt.WindowType.Tool)
+    panel.close_if_popup()
+    assert panel.isVisible()  # a dragged-off window stays after opening something
+    panel.attach()
+    assert not panel.detached and bool(panel.windowFlags() & Qt.WindowType.Popup)
+
+
+def test_a_click_on_the_header_does_not_detach(qtbot, state: State) -> None:
+    panel = Panel(popup=True)
+    qtbot.addWidget(panel)
+    panel.set_status(rules.build(healthy_results(), state, Config()), stale=False, busy=False)
+    panel.show()
+    head = panel.findChild(QWidget, "head")
+    assert head is not None
+    QTest.mouseClick(head, Qt.MouseButton.LeftButton, pos=QPoint(20, 10))
+    assert not panel.detached

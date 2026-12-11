@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QAction, QFont, QGuiApplication, QHideEvent, QKeyEvent
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, Signal
+from PySide6.QtGui import QAction, QFont, QGuiApplication, QHideEvent, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -22,12 +22,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from egbar.model import Action, Line, Status
+from egbar.model import Action, ItemView, Line, Status
 from egbar.ui import theme as themes
 from egbar.ui.rows import Coins, ElidedLabel, LineRow
 
 WIDTH = 380
 _HEAD = "color:{}; font-size:10px; font-weight:600; letter-spacing:0.6px; padding-left:4px;"
+FOUND_SHOWN = 2  # Found card: ask about this many at once; the rest are one line with a way into Settings
 
 
 def _is_command(fix: str) -> bool:
@@ -58,6 +59,7 @@ class Panel(QWidget):
     action_requested = Signal(object)  # Action
     copy_requested = Signal(str)
     dismiss_requested = Signal(str)  # Notice key
+    choice_requested = Signal(str, str)  # item key, "show" / "later" / "never" (Found card)
     hidden = Signal()
 
     def __init__(self, popup: bool = True, force_dark: bool | None = None) -> None:
@@ -74,6 +76,10 @@ class Panel(QWidget):
         self.error = ""
         self.opened: set[str] = set()
         self.events_open = False
+        self.detached = False  # dragged off the menu bar: a small window that stays open
+        self._grab: QPoint | None = None  # where in the panel the drag started
+        self._start = QPoint()
+        self._moved = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -125,6 +131,7 @@ class Panel(QWidget):
             f"#card {{ background:{t.card}; border-radius:10px; }}"
             f"#needs {{ background:{t.problem_bg}; border-radius:10px; }}"
             f"#notice {{ background:{t.warn_bg}; border-radius:8px; }}"
+            f"#found {{ background:{t.card}; border:1px solid {t.divider}; border-radius:10px; }}"
             f"QPushButton#close {{ color:{t.secondary}; background:transparent; padding:0; font-size:15px; "
             "border-radius:11px; }"
             f"QPushButton#close:hover {{ color:{t.text}; background:{t.hover}; }}"
@@ -156,6 +163,10 @@ class Panel(QWidget):
             if s.notices:
                 v.addSpacing(2)
                 v.addWidget(self._heads_up(s, t))
+            asking = [i for i in s.items if i.asking]
+            if asking:
+                v.addSpacing(2)
+                v.addWidget(self._found(asking, t))
             for sec in s.sections:
                 v.addSpacing(4)
                 v.addWidget(_label(sec.title.upper(), _HEAD.format(t.secondary)))
@@ -212,7 +223,13 @@ class Panel(QWidget):
         return pill
 
     def _header(self, v: QVBoxLayout, t: themes.Theme) -> None:
-        h = QHBoxLayout()
+        head = QWidget()
+        head.setObjectName("head")
+        if self.popup:
+            head.setToolTip("Drag to keep the panel open as a window" if not self.detached else "Drag to move")
+            head.installEventFilter(self)
+        h = QHBoxLayout(head)
+        h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(8)
         col = QVBoxLayout()
         col.setSpacing(0)
@@ -226,7 +243,55 @@ class Panel(QWidget):
         b.setEnabled(not self.busy)
         b.clicked.connect(self.refresh_requested.emit)
         h.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
-        v.addLayout(h)
+        v.addWidget(head)
+
+    # ---- dragging off the menu bar ----
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Header drag: the panel follows the mouse; let go after a real move and it stays open as a window."""
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._start = event.globalPosition().toPoint()
+                self._grab = self._start - self.frameGeometry().topLeft()
+                self._moved = False
+        elif kind == QEvent.Type.MouseMove and isinstance(event, QMouseEvent) and self._grab is not None:
+            pos = event.globalPosition().toPoint()
+            if self._moved or (pos - self._start).manhattanLength() > 6:
+                self._moved = True
+                self.move(pos - self._grab)
+                return True
+        elif kind == QEvent.Type.MouseButtonRelease and self._grab is not None:
+            moved, self._grab = self._moved, None
+            if moved:
+                if not self.detached:
+                    self.detach()
+                return True
+        return super().eventFilter(watched, event)
+
+    def detach(self) -> None:
+        """Keep the panel open as a small always-on-top window where it was dropped."""
+        if self.detached or not self.popup:
+            return
+        pos = self.pos()
+        self.detached = True
+        self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)  # stays when EG Bar is not in front
+        self.move(pos)
+        self.rebuild()
+        self.show()
+        self.raise_()
+
+    def attach(self) -> None:
+        """Back to a popup under the menu bar icon (closes when you click elsewhere)."""
+        if not self.detached:
+            return
+        self.detached = False
+        self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+
+    def close_if_popup(self) -> None:
+        """After a click that opens something: a popup closes, a dragged-off window stays."""
+        if not self.detached:
+            self.hide()
 
     def _needs_you(self, s: Status, t: themes.Theme) -> QWidget:
         box = QFrame()
@@ -312,6 +377,51 @@ class Panel(QWidget):
             row.addWidget(dismiss, 0, Qt.AlignmentFlag.AlignVCenter)
             v.addWidget(strip)
         return w
+
+    def _found(self, asking: list[ItemView], t: themes.Theme) -> QWidget:
+        """Something new on this computer: show it, ask again in a week, or never ask (Settings can turn it on)."""
+        box = QFrame()
+        box.setObjectName("found")
+        v = QVBoxLayout(box)
+        v.setContentsMargins(12, 10, 12, 6)
+        v.setSpacing(2)
+        v.addWidget(_label("FOUND", _HEAD.format(t.best).replace("padding-left:4px;", "")))
+        for it in asking[:FOUND_SHOWN]:
+            v.addSpacing(2)
+            v.addWidget(_label(f"{it.name} found. Show it?", "font-weight:600;", wrap=True))
+            if it.about:
+                v.addWidget(_label(it.about, f"color:{t.secondary}; font-size:11px;", wrap=True))
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(2)
+            for label, choice, name, tip in (
+                ("Show", "show", "link", "Show it from now on"),
+                ("Not now", "later", "plain", "Hide it and ask again in a week"),
+                ("Don't show again", "never", "plain", "Hide it and stop asking; Settings can turn it on later"),
+            ):
+                b = QPushButton(label)
+                b.setObjectName(name)
+                b.setToolTip(tip)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda _=False, k=it.key, c=choice: self.choice_requested.emit(k, c))
+                row.addWidget(b)
+            row.addStretch(1)
+            v.addLayout(row)
+        more = asking[FOUND_SHOWN:]
+        if more:
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 4, 0, 0)
+            names = ", ".join(i.name for i in more)
+            text = ElidedLabel(f"Also found: {names}", t.secondary)
+            text.setToolTip(names)
+            row.addWidget(text, 1)
+            b = QPushButton("Choose in Settings")
+            b.setObjectName("link")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(self.settings_requested.emit)
+            row.addWidget(b)
+            v.addLayout(row)
+        return box
 
     def _card(self, lines: list[Line], t: themes.Theme) -> QWidget:
         card = QFrame()
@@ -426,7 +536,9 @@ class Panel(QWidget):
 
     # ---- placing ----
     def show_at(self, anchor: QRect) -> None:
-        """Open under (or above, for a bottom taskbar) the icon, kept inside the screen."""
+        """Open under (or above, for a bottom taskbar) the icon, kept inside the screen. A dragged-off window comes
+        back here as the popup."""
+        self.attach()
         self.rebuild()
         screen = QGuiApplication.screenAt(anchor.center()) or QGuiApplication.primaryScreen()
         area = screen.availableGeometry()

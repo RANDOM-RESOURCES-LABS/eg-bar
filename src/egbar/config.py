@@ -13,9 +13,11 @@ from typing import Any
 
 import tomli_w
 
+from egbar.items import BY_KEY, CLI_PREFIX, ITEMS, PROGRAM
+
 log = logging.getLogger(__name__)
 
-CONFIG_VERSION = 1
+CONFIG_VERSION = 2
 REPO = "RANDOM-RESOURCES-LABS/eg-bar"
 
 
@@ -50,6 +52,7 @@ class Intervals:
     opencode: int = 15
     opencode_usage: int = 300
     agent_deck: int = 15
+    clis: int = 15
     deepseek: int = 900
     tailscale: int = 30
     update_check: int = 21600
@@ -74,13 +77,11 @@ class Thresholds:
 
 
 @dataclass
-class Sections:
-    proxies: bool = True
-    usage: bool = True
-    harnesses: bool = True
-    forge: bool = True
-    this_computer: bool = True
-    events: bool = True
+class Harness:
+    """A harness of the owner's own, watched by its program name (e.g. a CLI called `random`)."""
+
+    name: str = ""
+    program: str = ""
 
 
 @dataclass
@@ -101,8 +102,10 @@ class Config:
     version: int = CONFIG_VERSION
     intervals: Intervals = field(default_factory=Intervals)
     thresholds: Thresholds = field(default_factory=Thresholds)
-    sections: Sections = field(default_factory=Sections)
     forge: Forge = field(default_factory=Forge)
+    setup_done: bool = False  # the first-start setup was saved
+    show: dict[str, bool] = field(default_factory=dict)  # item key -> shown; no entry = not decided yet
+    harnesses: list[Harness] = field(default_factory=list)
 
     @property
     def path(self) -> Path:
@@ -143,7 +146,8 @@ def _fill(cls: type, raw: Any) -> Any:
 
 
 def migrate(raw: dict[str, Any]) -> dict[str, Any]:
-    """Bring an older config up to CONFIG_VERSION. Version 0 (no version key) used flat [routes] for the tunnels."""
+    """Bring an older config up to CONFIG_VERSION. Version 0 (no version key) used flat [routes] for the tunnels;
+    version 1 had a switch per section, now a switch per item: a section that was off turns its items off."""
     version = raw.get("version", 0)
     if not isinstance(version, int) or version < 1:
         routes = raw.pop("routes", {})
@@ -152,8 +156,43 @@ def migrate(raw: dict[str, Any]) -> dict[str, Any]:
             for old, new in (("proxy_tunnel", "proxy_tunnel"), ("local_tunnel", "models_tunnel")):
                 if old in routes:
                     forge.setdefault(new, routes[old])
+    if not isinstance(version, int) or version < 2:
+        sections = raw.pop("sections", {})
+        show = raw.setdefault("show", {})
+        if isinstance(sections, dict) and isinstance(show, dict):
+            for item in ITEMS:
+                if sections.get(item.section) is False:
+                    show.setdefault(item.key, False)
     raw["version"] = CONFIG_VERSION
     return raw
+
+
+def _show(raw: Any) -> dict[str, bool]:
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        known = k in BY_KEY or (isinstance(k, str) and k.startswith(CLI_PREFIX) and PROGRAM.match(k[len(CLI_PREFIX) :]))
+        if known and isinstance(v, bool):
+            out[k] = v
+        else:
+            log.warning("config: show.%s is not a known item or not true/false; left out", k)
+    return out
+
+
+def _harnesses(raw: Any) -> list[Harness]:
+    out: list[Harness] = []
+    seen = set()
+    for h in raw if isinstance(raw, list) else []:
+        name = h.get("name") if isinstance(h, dict) else None
+        program = h.get("program") if isinstance(h, dict) else None
+        if not (isinstance(name, str) and isinstance(program, str)):
+            continue
+        name, program = name.strip(), program.strip()
+        if name and len(name) <= 40 and PROGRAM.match(program) and program not in seen:
+            seen.add(program)
+            out.append(Harness(name, program))
+    return out
 
 
 def load(path: Path | None = None) -> tuple[Config, str]:
@@ -169,8 +208,10 @@ def load(path: Path | None = None) -> tuple[Config, str]:
     cfg = Config(
         intervals=_fill(Intervals, raw.get("intervals")),
         thresholds=_fill(Thresholds, raw.get("thresholds")),
-        sections=_fill(Sections, raw.get("sections")),
         forge=_fill(Forge, raw.get("forge")),
+        setup_done=raw.get("setup_done") is True,
+        show=_show(raw.get("show")),
+        harnesses=_harnesses(raw.get("harnesses")),
     )
     return cfg, ""
 

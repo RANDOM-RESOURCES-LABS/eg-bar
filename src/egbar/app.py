@@ -27,6 +27,7 @@ from egbar.state import State
 from egbar.ui import logo
 from egbar.ui.panel import Panel
 from egbar.ui.settings import SettingsDialog
+from egbar.ui.setup import SetupDialog
 from egbar.ui.tray import ClickGuard, Tray, make_tray
 
 log = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class EGBar(QObject):
         self.user_refresh = False
         self.last_wall = time.time()
         self.guard = ClickGuard()
+        self.setup_open = False
 
         self.panel = Panel(popup=True)
         self.panel.refresh_requested.connect(lambda: self.refresh(force=True, by_user=True))
@@ -62,6 +64,7 @@ class EGBar(QObject):
         self.panel.action_requested.connect(self.do_action)
         self.panel.copy_requested.connect(lambda text: QGuiApplication.clipboard().setText(text))
         self.panel.dismiss_requested.connect(self.dismiss)
+        self.panel.choice_requested.connect(self.choose)
         self.panel.hidden.connect(self.guard.panel_hidden)
 
         self.menu = QMenu()
@@ -111,6 +114,7 @@ class EGBar(QObject):
         p.action_requested.connect(self.do_action)
         p.copy_requested.connect(lambda text: QGuiApplication.clipboard().setText(text))
         p.dismiss_requested.connect(self.dismiss)
+        p.choice_requested.connect(self.choose)
         p.show()
         return p
 
@@ -164,6 +168,8 @@ class EGBar(QObject):
             self.status = status
             self.notify_new(status)
         self._paint()
+        if status is not None and not self.cfg.setup_done and not self.setup_open:
+            QTimer.singleShot(0, self.open_setup)
 
     def _paint(self) -> None:
         s = self.status
@@ -177,6 +183,11 @@ class EGBar(QObject):
         """One alert per new problem or low balance; none while it stays, none when it clears or is dismissed."""
         alerts = [("EG Bar: needs you", p.text) for p in status.problems]
         alerts += [("EG Bar: heads up", n.text) for n in status.notices]
+        alerts += [
+            ("EG Bar: found", f"{i.name} found on this computer. Open EG Bar to choose whether it shows.")
+            for i in status.items
+            if i.asking
+        ]
         now = {text for _, text in alerts}
         for title, text in sorted(alerts):
             if text in self.known:
@@ -192,8 +203,50 @@ class EGBar(QObject):
             self.status = dataclasses.replace(self.status, notices=[n for n in self.status.notices if n.key != key])
         self._paint()
 
+    def choose(self, key: str, choice: str) -> None:
+        """The Found card: Show, Not now (ask again in a week) or Don't show again (Settings can turn it on)."""
+        if choice == "later":
+            rules.put_off(self.state, key)
+        else:
+            self.cfg.show[key] = choice == "show"
+            self._save_config()
+        self._rebuild()
+
+    def _save_config(self) -> None:
+        try:
+            config.save(self.cfg)
+        except OSError:
+            QMessageBox.warning(None, "EG Bar", "Your choice could not be saved; it lasts until EG Bar quits.")
+
+    def _rebuild(self) -> None:
+        try:
+            self.status = self.collector.rebuild()
+        except Exception as e:  # keep the last screen rather than none
+            log.warning("rebuild failed: %s", type(e).__name__)
+        self._paint()
+
+    def open_setup(self) -> None:
+        """First start: pick what shows from what was found. Closing without Save asks again next start."""
+        if self.setup_open or self.cfg.setup_done or self.status is None:
+            return
+        self.setup_open = True
+        self._activate()
+        dlg = SetupDialog(self.status.items)
+        try:
+            if not dlg.exec():
+                return
+            self.cfg.show.update(dlg.choices)
+            self.cfg.setup_done = True
+            self._save_config()
+            self._rebuild()
+        finally:
+            self.setup_open = False
+
     # ---- clicks ----
     def toggle_panel(self, anchor: QRect) -> None:
+        if self.panel.isVisible() and self.panel.detached:
+            self.panel.show_at(anchor)  # a dragged-off window snaps back under the icon
+            return
         if self.panel.isVisible():
             self.panel.hide()
             return
@@ -228,7 +281,7 @@ class EGBar(QObject):
     def do_action(self, a: Action) -> None:
         if a.kind == "url":
             QDesktopServices.openUrl(QUrl(a.target))
-            self.panel.hide()
+            self.panel.close_if_popup()
             return
         if a.kind == "update":
             self.install_update(a.target)
@@ -238,7 +291,7 @@ class EGBar(QObject):
         except platform.OpenFailed as e:
             QMessageBox.warning(None, "EG Bar", str(e).capitalize())
             return
-        self.panel.hide()
+        self.panel.close_if_popup()
 
     def wake(self) -> None:
         f = self.cfg.forge
@@ -257,9 +310,9 @@ class EGBar(QObject):
         QTimer.singleShot(60_000, lambda: self.refresh(force=True))
 
     def open_settings(self) -> None:
-        self.panel.hide()
+        self.panel.close_if_popup()
         self._activate()
-        dlg = SettingsDialog(self.cfg)
+        dlg = SettingsDialog(self.cfg, self.status.items if self.status else [])
         if not dlg.exec() or dlg.result_cfg is None:
             return
         try:

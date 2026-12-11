@@ -85,5 +85,11 @@ class Collector:
         finally:
             self._refresh_lock.release()
 
+    def rebuild(self) -> Status:
+        """A new Status from the last answers, without checking again (after a choice in the panel)."""
+        with self._lock:
+            snapshot = dict(self.results)
+        return rules.build(snapshot, self.state, self.cfg)
+
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)

@@ -1,13 +1,30 @@
 # EG Bar 2 status
 
-## HANDOFF 2026-12-11 (low balance = Heads up, not red; EG/ logo): committed and pushed, not released
-- **State:** committed on `main` and pushed; version still 2.0.2, no tag, nothing new installed: the running app is
-  v2.0.2. Next release: bump to 2.0.3, push, tag `v2.0.3`; then `scripts/install.sh --local` (or the release).
+## HANDOFF 2026-12-11 (v2.0.4): what shows per item, setup, Found card, own harnesses, detachable panel; star back
+- **State:** v2.0.4 committed, pushed and tagged; installed on this Mac with `install.sh --local` (same code).
+- **Built:** menu bar back to the SF Symbol sparkles when all is well (logo stays as app icon and Windows/Linux tray).
+  Per-item show/hide (`items.py`, config v2 `[show]`, `setup_done`, `[[harnesses]]`), first-start setup window
+  (`ui/setup.py`), Found card with Show / Not now (a week) / Don't show again + one notification per find,
+  `sources/clis.py` (known harness CLIs + your own by program name, e.g. `random`), Settings "What shows" and
+  "Your harnesses", panel detaches by dragging its header (icon click snaps it back). BUILD_PLAN §7.
+- **Checked:** gates clean (ruff format/check, pyright 0); pytest 123 passed (23 new in `tests/test_items.py`:
+  found/shown/asking, a week of Not now, found remembered, failing source counts as found, hidden item hides its
+  problem and event, title, missing key not found, program-name matching, own harness, card buttons, two at a time,
+  setup, Settings keeps untouched finds undecided, own harness rows and checks, header drag detaches, plain click
+  does not). Looked at: panel with the Found card, setup window, Settings. Live `egbar --text` on this Mac: Aider
+  found (installed), Agent Deck no longer installed so not shown, EG-FORGE off right now (so local models and the
+  free-model providers are not found yet: they will be asked about when they answer).
+- **Not looked at:** the real drag on the Mac menu bar (tested offscreen only), Windows/Linux.
+
+## HANDOFF 2026-12-11 (v2.0.3: low balance = Heads up, not red; EG/ logo): released and installed (superseded: see above)
+- **State:** v2.0.3 committed, pushed and tagged (`74d57d2`); release run green (Mac zip, Windows installer, Linux tar.gz, SHA256SUMS). Installed on this Mac with
+  `install.sh --local` (same code): `~/Applications/EG Bar.app` 2.0.3, LaunchAgent `com.eg.egbar` running.
+  The 2.0.2 copy is kept as `EG Bar.app.previous`.
 - **Logo:** "EG/" in square-cut terminal letters, dark on a green box, drawn in code (`src/egbar/ui/logo.py`, no
   fonts, same shapes on every OS). Used as: app icon (`packaging/macos/egbar.icns`, `windows/egbar.ico`,
   `linux/egbar.png`, written by `scripts/make_icons.py`, committed), window icon, Windows/Linux tray (box in the
-  state colour: green / amber / red / grey when stale), and the macOS menu bar in the normal state (green box,
-  not a template; red triangle and clock symbols stay for problems and old data). Spec sets the icon on Mac and
+  state colour: green / amber / red / grey when stale). The macOS menu bar keeps the sparkles star when all is well
+  (owner: no logo there). Spec sets the icon on Mac and
   Windows; installer.iss has SetupIconFile + UninstallDisplayIcon; Linux build carries the PNG, `install.sh` puts it
   in `~/.local/share/icons/hicolor/256x256/apps/`, desktop entry `Icon=egbar`.
 - **Logo checked:** 7 tests (`tests/test_logo.py`: sizes, colours per state, .ico/.icns entries readable, committed
@@ -24,8 +41,8 @@
   `/usr/local/bin/agent-deck`, data in `~/.local/share/agent-deck`, 10 old sessions all "error" from 30 Nov-1 Dec).
   EG Bar reads it correctly; removing it is the owner's call. `~/Applications/EG Bar.app.previous` (2.0.1) is still
   there: macOS refused moving it to the Trash from here (privacy permission).
-- **Next:** owner looks; then bump to 2.0.3, build, `install.sh --local`. `install.sh` keeps a `.previous` copy on
-  every install: if only one copy should remain, change that in `scripts/install.sh`.
+- **Next:** owner looks at the green EG/ box in the menu bar and the Heads up strip; Windows: `scripts\install.ps1`
+  for 2.0.3. `install.sh` keeps a `.previous` copy on every install: if only one copy should remain, change that in `scripts/install.sh`.
 
 ## HANDOFF 2026-12-11 (v2.0.2): folded sub-lines, menu bar text colour
 - Sub-lines (proxy routes, Claude Code / OpenCode / Agent Deck sessions) are folded under their line with a count

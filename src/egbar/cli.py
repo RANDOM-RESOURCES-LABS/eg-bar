@@ -21,6 +21,9 @@ def text(status: Status) -> str:
         out.append(f"  ! {p.text}" + (f"  -> {p.fix}" if p.fix else ""))
     for n in status.notices:
         out.append(f"  ~ {n.text}" + (f"  -> {n.action.target}" if n.action else ""))
+    for i in status.items:
+        if i.asking:
+            out.append(f"  + {i.name} found: choose in the panel whether it shows")
     for s in status.sections:
         out.append(s.title)
         for line in s.lines:

@@ -29,12 +29,14 @@ class Line:
     sub: bool = False  # drawn indented under the line above (a route, a session)
     meter: int | None = None  # 0-100: a thin bar under the text (plan use, NVIDIA per minute)
     low: bool = False  # a balance or allowance running low: a small stack of coins beside the text
+    item: str = ""  # the item (egbar.items) this line belongs to; hidden with it
 
 
 @dataclass(frozen=True)
 class Problem:
     text: str
     fix: str = ""
+    item: str = ""  # hidden with its item; empty = always shown
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,19 @@ class Notice:
     text: str
     detail: str = ""
     action: Action | None = None
+
+
+@dataclass(frozen=True)
+class ItemView:
+    """One item as the screens need it: setup, Settings and the Found card."""
+
+    key: str
+    name: str
+    section: str
+    about: str
+    found: bool
+    shown: bool
+    asking: bool  # found, not decided yet, not put off: the Found card asks about it
 
 
 @dataclass(frozen=True)
@@ -95,6 +110,7 @@ class Status:
     links: list[Link]
     update: Action | None = None
     notices: list[Notice] = field(default_factory=list)
+    items: list[ItemView] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
