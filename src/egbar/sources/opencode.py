@@ -8,15 +8,15 @@ import re
 import time
 from typing import Any
 
-from egbar import procs
+from egbar import harnesses, procs
 from egbar.model import SourceResult
 from egbar.sources import Context, arr, obj
 
 URL = re.compile(r"https?://[\w.\-\[\]:]+(?:/\S*)?")
 
 
-def _api(path: str, timeout: float) -> Any:
-    r = procs.run(["opencode", "api", "GET", path], timeout=timeout)
+def _api(exe: str, path: str, timeout: float) -> Any:
+    r = procs.run([exe, "api", "GET", path], timeout=timeout)
     if r.code != 0:
         raise ValueError(path)
     return json.loads(r.out).get("data")
@@ -56,29 +56,36 @@ def sessions_from(active: Any, listing: Any, now: float) -> list[dict[str, Any]]
 
 
 def check(ctx: Context) -> SourceResult:
+    """The command-line program is `opencode`, or the copy inside the desktop app (harnesses.opencode_cli finds it)."""
+    exe = harnesses.opencode_cli()
+    app = harnesses.opencode_app()
+    base = {"cli": exe or "", "app": str(app or "")}
+    if not exe:
+        return SourceResult("opencode", ok=True, data={**base, "installed": app is not None, "running": False})
     try:
-        r = procs.run(["opencode", "service", "status"], timeout=8)
+        r = procs.run([exe, "service", "status"], timeout=8)
     except procs.ToolMissing:
-        return SourceResult("opencode", ok=True, data={"installed": False})
+        return SourceResult("opencode", ok=True, data={**base, "installed": app is not None, "running": False})
     except procs.ToolTimeout:
-        return SourceResult.fail("opencode", "OpenCode did not answer in 8 s", installed=True)
+        return SourceResult.fail("opencode", "OpenCode did not answer in 8 s", installed=True, **base)
     m = URL.search(r.out)
     if r.code != 0 or not m:
-        return SourceResult("opencode", ok=True, data={"installed": True, "running": False, "sessions": []})
+        return SourceResult("opencode", ok=True, data={**base, "installed": True, "running": False, "sessions": []})
     try:
-        active = _api("/api/session/active", 8)
-        listing = _api("/api/session", 8)
+        active = _api(exe, "/api/session/active", 8)
+        listing = _api(exe, "/api/session", 8)
     except (procs.ToolTimeout, procs.ToolMissing, ValueError, AttributeError):
         return SourceResult(
             "opencode",
             ok=True,
-            data={"installed": True, "running": True, "url": m.group(0), "sessions": None},
+            data={**base, "installed": True, "running": True, "url": m.group(0), "sessions": None},
             error="sessions could not be read",
         )
     return SourceResult(
         "opencode",
         ok=True,
         data={
+            **base,
             "installed": True,
             "running": True,
             "url": m.group(0),

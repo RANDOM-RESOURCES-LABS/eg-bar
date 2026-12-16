@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from egbar import __version__, cli, platform, updater, wol
-from egbar.config import Config
+from egbar.config import Balance, Config, Provider, Server
 from egbar.model import Action, Line
 from egbar.platform import linux
 from egbar.state import State
@@ -32,13 +32,11 @@ def status():
 
 
 def low_status():
-    from decimal import Decimal
-
     from egbar import rules
-    from tests.conftest import ok
+    from tests.conftest import balance, ok
 
     r = healthy_results()
-    r["deepseek"] = ok("deepseek", balance=Decimal("0.12"), spent=Decimal("0"))
+    r["balances"] = ok("balances", balances=[balance("deepseek", "0.12")])
     return rules.build(r, State(), Config())
 
 
@@ -148,8 +146,19 @@ def test_wol_packet() -> None:
 def test_settings_validation() -> None:
     cfg = Config()
     assert settings_ui.validate(cfg) == ""
-    cfg.thresholds.deepseek_low = "lots"
-    assert "DeepSeek" in settings_ui.validate(cfg)
+    cfg.balances = [Balance("deepseek", low="lots")]
+    assert "DeepSeek: the low balance" in settings_ui.validate(cfg)
+    cfg.balances = [Balance("deepseek"), Balance("deepseek")]
+    assert "listed twice" in settings_ui.validate(cfg)
+    cfg = Config()
+    cfg.providers = [Provider("nvidia nim")]
+    assert "no spaces" in settings_ui.validate(cfg)
+    cfg = Config()
+    cfg.servers = [Server(url="ftp://box")]
+    assert "address like" in settings_ui.validate(cfg)
+    cfg = Config()
+    cfg.title = ["claude_plan", "calls", "provider:a", "provider:b", "provider:c"]
+    assert "up to 4" in settings_ui.validate(cfg)
     cfg = Config()
     cfg.forge.mac = "nope"
     assert "network card" in settings_ui.validate(cfg)
@@ -161,10 +170,21 @@ def test_settings_validation() -> None:
 def test_settings_dialog_collects(qtbot) -> None:
     d = settings_ui.SettingsDialog(Config())
     qtbot.addWidget(d)
-    d.deepseek_low.setText("1.25")
     d.intervals["forge"].setValue(90)
+    d.balance_grid.add_row(["moonshot", "", "", "1.25"])
+    d.balance_grid.add_row(["openrouter"])  # just the provider: kept, with the default alert level
+    d.provider_grid.add_row(["groq", "Groq", "GQ", "openai/gpt-oss, groq/", 30, 0])
+    d.provider_grid.add_row([])  # nothing typed: left out
+    d.server_grid.add_row(["Box", "http://192.168.1.9:11434/", "ollama", ""])
+    gone = d.names_grid.add_row(["gpt-oss", "GPT OSS"])
+    d.names_grid.remove_row(gone[0])
     c = d.collect()
-    assert c.thresholds.deepseek_low == "1.25" and c.intervals.forge == 90
+    assert c.intervals.forge == 90
+    assert c.balances == [Balance("moonshot", low="1.25"), Balance("openrouter", low="0.50")]
+    assert c.providers == [Provider("groq", "Groq", "GQ", ["openai/gpt-oss", "groq/"], per_minute=30)]
+    assert c.servers == [Server("Box", "http://192.168.1.9:11434", "ollama")]
+    assert c.model_names == {}
+    assert settings_ui.validate(c) == ""
 
 
 def test_updater_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,10 +211,10 @@ def test_cli_text_and_json(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captu
     monkeypatch.setattr(cli, "collect_once", status)
     assert cli.main(["--text"]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("[good] C 30% · NV 0") and "Proxies" in out
+    assert out.startswith("[good] C 30% · AI 0") and "Models" in out
     assert cli.main(["--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["title"] == "C 30% · NV 0" and data["sections"]
+    assert data["title"] == "C 30% · AI 0" and data["sections"]
 
 
 def test_cli_out_file_and_windowed_build_without_stdout(

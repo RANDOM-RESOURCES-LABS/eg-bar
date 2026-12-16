@@ -16,9 +16,9 @@ import pytest
 
 from egbar import procs
 from egbar.collector import Collector
-from egbar.config import Config
+from egbar.config import Balance, Config
 from egbar.model import SourceResult
-from egbar.sources import Context, Source, all_sources, claude_sessions, deepseek, forge_ssh, http
+from egbar.sources import Context, Source, all_sources, balances, claude_sessions, forge_ssh, http
 from egbar.state import State
 from tests.conftest import ToolMaker, all_text
 
@@ -184,7 +184,7 @@ def test_claude_sessions_live_dead_and_reused(home: Path, ctx: Context) -> None:
 
 GOOD = (
     '{"proxy":"healthy","restarts":0,"ctrl":"active","backup":"success","backup_at":"2026-12-10T03:07",'
-    '"mirror":"success","disk":22,"ram_gb":5.0,"running":12,"cohere_month":2}\n---\n'
+    '"mirror":"success","disk":22,"ram_gb":5.0,"running":12,"month":{"cohere\\trerank-v5\\t":2}}\n---\n'
     '{"ts": 1, "model": "x", "ok": true}\n'
 )
 
@@ -192,6 +192,7 @@ GOOD = (
 def test_forge_parse() -> None:
     info, log = forge_ssh.parse(GOOD)
     assert info is not None and info["ram_gb"] == "5.0" and "model" in log
+    assert info["month"] == {"cohere\trerank-v5\t": 2}
     assert forge_ssh.parse("garbage")[0] is None
     assert forge_ssh.parse('{"proxy": 1}\n---\n')[0] is None  # wrong type refused
 
@@ -221,12 +222,92 @@ def test_ssh_missing(ctx: Context) -> None:
 KEY = "sk-dummy-key-0123456789abcdef"
 
 
-def test_deepseek_key_missing_says_where(ctx: Context) -> None:
-    r = deepseek.check(ctx)
-    assert not r.ok and "key missing" in r.error and "deepseek.key" in r.error
+def test_balance_key_missing_says_where(ctx: Context) -> None:
+    ctx.config.balances = [Balance("deepseek")]
+    r = balances.check(ctx)
+    b = r.data["balances"][0]
+    assert r.ok and not b["ok"] and b["key_missing"] and "key missing" in b["error"] and "deepseek.key" in b["error"]
 
 
-def test_deepseek_key_never_leaks(
+def test_no_named_balance_and_no_key_means_none(ctx: Context) -> None:
+    assert balances.check(ctx).data["balances"] == []  # nothing about any provider is assumed
+
+
+REAL_CLIENT = httpx.Client  # kept before any test swaps it, so a second _mock still wraps the real one
+
+
+def _mock(monkeypatch: pytest.MonkeyPatch, handler) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(
+        balances.httpx, "Client", lambda **kw: REAL_CLIENT(transport=httpx.MockTransport(handler), **kw)
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "body", "expect", "currency", "where"),
+    [
+        ("deepseek", {"balance_infos": [{"currency": "USD", "total_balance": "3.21"}]}, "3.21", "USD", "keys"),
+        ("deepseek", {"balance_infos": [{"currency": "CNY", "total_balance": "20.50"}]}, "20.50", "CNY", "old"),
+        ("moonshot", {"data": {"available_balance": 7.5, "voucher_balance": 0}}, "7.5", "USD", "env"),
+        ("moonshot_cn", {"data": {"available_balance": -1.25}}, "-1.25", "CNY", "keys"),
+        ("openrouter", {"data": {"total_credits": 10.5, "total_usage": 2.25}}, "8.25", "USD", "keys"),
+    ],
+)
+def test_each_balance_kind_found_by_its_key_and_read_exactly(
+    home: Path,
+    ctx: Context,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    body: dict[str, object],
+    expect: str,
+    currency: str,
+    where: str,
+) -> None:
+    if where == "keys":
+        p = home / ".config" / "egbar" / "keys" / f"{kind}.key"
+    else:
+        p = home / ".config" / "opencode" / "deepseek.key"
+    if where == "env":
+        monkeypatch.setenv("MOONSHOT_API_KEY", KEY)
+    else:
+        p.parent.mkdir(parents=True)
+        p.write_text(KEY + "\n", "utf-8")
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        assert request.headers["authorization"] == f"Bearer {KEY}"
+        return httpx.Response(200, json=body)
+
+    _mock(monkeypatch, handler)
+    (b,) = balances.check(ctx).data["balances"]
+    assert b["ok"], b["error"]
+    assert b["kind"] == kind and str(b["balance"]) == expect and b["currency"] == currency
+    host = {
+        "deepseek": "deepseek.com",
+        "moonshot": "moonshot.ai",
+        "moonshot_cn": "moonshot.cn",
+        "openrouter": "openrouter.ai",
+    }
+    assert hosts == [("api." if kind != "openrouter" else "") + host[kind]]  # one key, one provider: never both
+    assert b["top_up"].startswith("https://")
+
+
+def test_balance_refused_and_unreachable_are_plain(home: Path, ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = home / "k.key"
+    key.write_text(KEY, "utf-8")
+    ctx.config.balances = [Balance("openrouter", key_file=str(key))]
+    _mock(monkeypatch, lambda request: httpx.Response(403))
+    (b,) = balances.check(ctx).data["balances"]
+    assert not b["ok"] and "management key" in b["error"]
+    _mock(monkeypatch, lambda request: (_ for _ in ()).throw(httpx.ConnectError("boom")))
+    (b,) = balances.check(ctx).data["balances"]
+    assert b["error"] == "could not reach OpenRouter"
+    _mock(monkeypatch, lambda request: httpx.Response(200, json={"data": {"total_credits": 1.0}}))
+    (b,) = balances.check(ctx).data["balances"]
+    assert "cannot use" in b["error"]
+
+
+def test_balance_key_never_leaks(
     home: Path, ctx: Context, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     p = home / ".config" / "opencode" / "deepseek.key"
@@ -246,25 +327,20 @@ def test_deepseek_key_never_leaks(
         seen["auth"] = request.headers["authorization"]
         return httpx.Response(200, json={"balance_infos": [{"currency": "USD", "total_balance": "3.21"}]})
 
-    real_client = httpx.Client
-    monkeypatch.setattr(
-        deepseek.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(transport), **kw)
-    )
+    _mock(monkeypatch, transport)
     caplog.set_level(logging.DEBUG)
-    r = deepseek.check(ctx)
-    assert r.ok and str(r.data["balance"]) == "3.21"
+    r = balances.check(ctx)
+    assert r.ok and str(r.data["balances"][0]["balance"]) == "3.21"
     assert seen["auth"] == f"Bearer {KEY}"  # positive control: the key really was used
 
     def failing(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError(f"boom {request.url}")
 
-    monkeypatch.setattr(
-        deepseek.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(failing), **kw)
-    )
-    bad = deepseek.check(ctx)
-    assert not bad.ok
+    _mock(monkeypatch, failing)
+    bad = balances.check(ctx)
+    assert not bad.data["balances"][0]["ok"]
 
-    c = Collector(Config(), State(), sources=[s for s in all_sources() if s.name in ("deepseek", "claude_plan")])
+    c = Collector(Config(), State(), sources=[s for s in all_sources() if s.name in ("balances", "claude_plan")])
     status = c.refresh(force=True)
     c.shutdown()
     blob = all_text(status) + repr(r) + repr(bad) + caplog.text

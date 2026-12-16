@@ -1,5 +1,22 @@
 # EG Bar 2 status
 
+## HANDOFF 2026-12-17 (config v3, not released): nothing built in for providers, balances, servers
+- **State:** uncommitted on `main` (version still 2.0.7). Not built, not installed, not run against real providers.
+- **Built:** config v3 (`[[providers]]`, `[[balances]]`, `[[servers]]`, `model_names`, `title`); v1/v2 configs
+  migrate (NVIDIA/Cohere/Cloudflare limits and the DeepSeek low level carried over only where switched on).
+  `usage.py` (per model / per provider from the usage log, LiteLLM provider names), `sources/balances.py`
+  (DeepSeek USD/CNY, Moonshot global/China incl. debt, OpenRouter; Decimal, currency kept; replaces
+  `sources/deepseek.py`), `sources/model_servers.py` (LiteLLM, Ollama, LM Studio, llama.cpp, vLLM, OpenAI-style;
+  usual local ports + named addresses, GET only), `harnesses.py` (one table of known CLIs/apps), Settings grids
+  (`ui/grid.py`), menu bar title `AI <n>` + chosen providers/balances.
+- **Fixed while finishing:** a failing balances / model servers check now says why for any found before (was
+  silent unless named in Settings); `MOONSHOT_API_KEY` is read for the global platform only (was sent to both);
+  a desktop app's own process is "app open", not also "1 running"; v1 "usage off" also turns off the v2 usage items.
+- **Checked:** ruff format/check, pyright 0, pytest 167 passed (new: `test_model_servers.py`, `test_harnesses.py`,
+  v2->v3 migration, balance kinds/currencies/debt, Settings grids collect and validate).
+- **Not looked at:** the panel and Settings on screen, real provider APIs, Windows/Linux.
+- **Next:** look at Settings and the panel with `uv run egbar`, then release 2.1.0 (bump, tag).
+
 ## HANDOFF 2026-12-11 (v2.0.7): server named and checked from Settings; panel still under the mouse; README
 - **State:** v2.0.7 committed, pushed and tagged; installed on this Mac with `install.sh --local`, the only copy.
   v2.0.6 was tagged but not published (its smoke run expected sections on a clean machine; now it checks a status

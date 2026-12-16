@@ -19,7 +19,7 @@ def fixture(name: str) -> str:
 
 
 def test_tools_not_installed_are_quiet(ctx: Context) -> None:
-    assert opencode.check(ctx).data == {"installed": False}
+    assert opencode.check(ctx).data == {"cli": "", "app": "", "installed": False, "running": False}
     assert opencode_usage.check(ctx).data == {"installed": False}
     assert agent_deck.check(ctx).data == {"installed": False}
 
@@ -69,7 +69,8 @@ def test_opencode_service_and_sessions(ctx: Context, make_tool: ToolMaker, isola
 def test_opencode_service_not_running(ctx: Context, make_tool: ToolMaker) -> None:
     make_tool("opencode", "print('service is not running'); sys.exit(1)")
     r = opencode.check(ctx)
-    assert r.ok and r.data == {"installed": True, "running": False, "sessions": []}
+    assert r.ok and r.data["installed"] and not r.data["running"] and r.data["sessions"] == []
+    assert r.data["cli"].endswith(("opencode", "opencode.cmd"))
 
 
 def test_agent_deck_from_recorded_json(ctx: Context, make_tool: ToolMaker, isolated: Path) -> None:

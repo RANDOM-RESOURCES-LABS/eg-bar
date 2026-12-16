@@ -10,7 +10,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton, QWidget
 
-from egbar import config, rules
+from egbar import config, procs, rules
 from egbar.config import Config, Harness
 from egbar.model import SourceResult
 from egbar.sources import Context, clis
@@ -18,7 +18,7 @@ from egbar.state import State
 from egbar.ui import settings as settings_ui
 from egbar.ui.panel import Panel
 from egbar.ui.setup import SetupDialog
-from tests.conftest import forge_cfg, forge_info, healthy_results, ok
+from tests.conftest import balance, forge_cfg, forge_info, healthy_results, ok
 
 
 def with_tool(installed: bool = True, running: int = 0, program: str = "random", custom: bool = True):
@@ -131,9 +131,12 @@ def test_title_follows_what_shows(state: State) -> None:
 
 def test_missing_key_is_not_found(state: State) -> None:
     r = healthy_results()
-    r["deepseek"] = SourceResult.fail("deepseek", "key missing: put it in ~/.config/opencode/deepseek.key")
+    missing = "key missing: put it in ~/.config/egbar/keys/deepseek.key"
+    r["balances"] = ok("balances", balances=[balance("deepseek", "0", ok=False, error=missing, key_missing=True)])
     s = rules.build(r, State(), done())
-    assert not view(s, "deepseek").found
+    assert not any(i.key == "balance:deepseek" and i.found for i in s.items)
+    r["balances"] = ok("balances", balances=[balance("deepseek", "0", ok=False, error="could not reach DeepSeek")])
+    assert view(rules.build(r, State(), done()), "balance:deepseek").found  # there but failing: found
 
 
 # ---------- the clis source ----------
@@ -157,7 +160,9 @@ def test_interpreter_flags_are_not_taken_for_the_script() -> None:
 def test_own_harness_is_watched(ctx: Context, make_tool, monkeypatch: pytest.MonkeyPatch) -> None:
     make_tool("random", "pass")  # random.cmd on Windows, an executable script elsewhere
     ctx.config.harnesses = [Harness("Random", "random")]
-    monkeypatch.setattr(clis, "running_counts", lambda programs: dict.fromkeys(programs, 0) | {"random": 3})
+    me = procs.Proc(1, "random", "/usr/local/bin/random", ("/usr/local/bin/random",))
+    other = procs.Proc(2, "zsh", "/bin/zsh", ("-zsh",))
+    monkeypatch.setattr(procs, "processes", lambda: [me, other, me, me])
     r = clis.check(ctx)
     me = next(t for t in r.data["tools"] if t["program"] == "random")
     assert me["installed"] and me["running"] == 3 and me["custom"] and me["name"] == "Random"
@@ -168,7 +173,7 @@ def test_found_card_buttons_send_the_choice(qtbot, state: State) -> None:
     panel = Panel(popup=False)
     qtbot.addWidget(panel)
     cfg = done()
-    cfg.show = {i.key: True for i in rules.items.ITEMS}  # everything decided but the new harness
+    cfg.show = {i.key: True for i in rules.items.ITEMS} | {"balance:deepseek": True}  # all decided but the harness
     panel.set_status(rules.build(with_tool(), state, cfg), stale=False, busy=False)
     assert panel.content is not None
     buttons = {b.text(): b for b in panel.content.findChildren(QPushButton)}
@@ -289,8 +294,8 @@ def test_without_eg_forge_its_parts_stay_out_of_sight(state: State) -> None:
     for key in ("forge", "proxy", "local_models"):
         assert not view(s, key).found
     assert not any(t.startswith(("Test server", "AI proxy", "Best now", "Local models")) for t in lines(s))
-    assert [link.label for link in s.links] == ["DeepSeek top-up", "NVIDIA limits"]
-    assert not s.title.startswith("NV") and "NV" not in s.title  # no proxy: no NVIDIA count in the menu bar
+    assert [link.label for link in s.links] == ["DeepSeek top-up"]
+    assert "AI" not in s.title  # no proxy: no call count in the menu bar
 
 
 def test_sources_skip_what_is_not_set_up(ctx: Context) -> None:

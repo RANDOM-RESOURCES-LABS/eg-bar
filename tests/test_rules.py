@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import time
-from decimal import Decimal
 
 from egbar import rules
-from egbar.config import Config
+from egbar.config import Config, Provider
 from egbar.model import SourceResult
 from egbar.state import State
-from tests.conftest import all_text, forge_cfg, forge_info, healthy_results, ok
+from tests.conftest import all_text, balance, forge_cfg, forge_info, healthy_results, ok
 
 
 def build(results: dict[str, SourceResult], state: State, cfg: Config | None = None) -> rules.Status:
@@ -23,7 +22,7 @@ def texts(status: rules.Status) -> list[str]:
 def test_healthy_has_no_problems_and_a_title(state: State) -> None:
     s = build(healthy_results(), state)
     assert s.problems == [] and s.forge_up
-    assert s.title == "C 30% · NV 0"
+    assert s.title == "C 30% · AI 0"
     assert s.level == "good"
     assert [x.key for x in s.sections] == ["proxies", "usage", "harnesses", "forge", "this_computer"]
 
@@ -112,7 +111,7 @@ def notices(status: rules.Status) -> list[str]:
 
 def with_balance(bal: str) -> dict[str, SourceResult]:
     r = healthy_results()
-    r["deepseek"] = ok("deepseek", balance=Decimal(bal), spent=Decimal("0"))
+    r["balances"] = ok("balances", balances=[balance("deepseek", bal)])
     return r
 
 
@@ -158,7 +157,7 @@ def test_dismissed_survives_a_restart(state: State) -> None:
 
 def test_unknown_balance_gives_no_notice(state: State) -> None:
     r = healthy_results()
-    r["deepseek"] = SourceResult.fail("deepseek", "key missing")
+    r["balances"] = ok("balances", balances=[balance("deepseek", "0", ok=False, error="key missing", key_missing=True)])
     s = build(r, state)
     assert s.notices == [] and s.problems == []
 
@@ -174,14 +173,17 @@ def test_low_lines_carry_the_coins(state: State) -> None:
         ],
         present=True,
     )
-    cm = Config().thresholds.cohere_month
-    r["forge"] = ok("forge", info=forge_info(cohere_month=int(cm * 0.8)), rows=[], rows_at=None)
-    s = build(r, state)
+    cfg = forge_cfg()
+    cfg.providers = [Provider("cohere", per_month=1000)]
+    r["forge"] = ok("forge", info=forge_info(month={"cohere\trerank-v5\tcohere-rerank": 800}), rows=[], rows_at=None)
+    s = build(r, state, cfg)
     lines = {line.text.split(":")[0]: line for sec in s.sections for line in sec.lines}
     for name in ("DeepSeek", "Groq", "Cerebras", "Cohere"):
         assert lines[name].low, name
     assert lines["DeepSeek"].level == "warn"
-    healthy = {line.text.split(":")[0]: line for sec in build(healthy_results(), state).sections for line in sec.lines}
+    healthy = {
+        line.text.split(":")[0]: line for sec in build(healthy_results(), state, cfg).sections for line in sec.lines
+    }
     assert not healthy["DeepSeek"].low and not healthy["Cohere"].low
 
 
@@ -202,10 +204,41 @@ def test_each_source_failing_alone_shows_unknown_with_its_reason(state: State) -
         s = build(r, state)
         text = all_text(s)
         assert s.sections, name
-        if name not in ("usage_log", "update_check", "opencode_usage"):
+        if name not in ("usage_log", "update_check", "opencode_usage", "model_servers"):  # no server found yet
             assert f"reason for {name}" in text, name
         # the other parts are still there
         assert len(s.sections) == len(base.sections), name
+
+
+def test_found_balances_and_servers_say_why_when_their_check_fails(state: State) -> None:
+    r = healthy_results()
+    r["model_servers"] = ok(
+        "model_servers",
+        servers=[
+            {
+                "kind": "ollama",
+                "addr": "127.0.0.1:11434",
+                "name": "Ollama",
+                "url": "http://127.0.0.1:11434",
+                "up": True,
+                "named": False,
+                "models": 2,
+                "loaded": [],
+                "version": "",
+                "ms": 3,
+                "note": "",
+                "error": "",
+            }
+        ],
+    )
+    build(r, state)  # both found once
+    r["balances"] = SourceResult.fail("balances", "balance check crashed")
+    r["model_servers"] = SourceResult.fail("model_servers", "server check crashed")
+    text = all_text(build(r, state))
+    assert "Balances: unknown (balance check crashed)" in text
+    assert "Model servers: unknown (server check crashed)" in text
+    fresh = State(state.path.with_name("other.json"))  # never found: nothing to say
+    assert "Model servers: unknown" not in all_text(build(r, fresh))
 
 
 def test_bad_data_in_one_section_does_not_break_the_rest(state: State) -> None:
@@ -221,7 +254,7 @@ def test_stale_claude_plan_drops_from_title(state: State) -> None:
     r = healthy_results()
     r["claude_plan"] = ok("claude_plan", plan={"five_hour": 90}, age=7 * 3600.0)
     s = build(r, state)
-    assert s.title == "NV 0" and s.level == "good"
+    assert s.title == "AI 0" and s.level == "good"
 
 
 def test_harness_clicks(state: State) -> None:
@@ -289,7 +322,7 @@ def test_harness_clicks(state: State) -> None:
 def test_items_can_be_turned_off_and_empty_sections_go(state: State) -> None:
     cfg = Config()
     usage_items = [i.key for i in rules.items.ITEMS if i.section == "usage"]
-    cfg.show = dict.fromkeys(usage_items, False) | {"events": False}
+    cfg.show = dict.fromkeys(usage_items, False) | {"events": False, "balance:deepseek": False}
     s = build(healthy_results(), state, cfg)
     assert "usage" not in [x.key for x in s.sections]
     assert "proxies" in [x.key for x in s.sections]  # positive control
@@ -323,7 +356,7 @@ def test_idle_counters_are_left_out(state: State) -> None:
     usage = next(x for x in build(healthy_results(), state).sections if x.key == "usage")
     text = [ln.text for ln in usage.lines]
     assert not any(t.startswith(("Groq:", "Proxy today:")) for t in text)
-    assert "No free-model calls yet today" in text  # positive control: the quiet summary is there
+    assert "No calls through the proxy yet today" in text  # positive control: the quiet summary is there
 
 
 def test_forge_reason_is_not_repeated(state: State) -> None:

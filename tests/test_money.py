@@ -68,7 +68,7 @@ def test_wrong_or_missing_currency() -> None:
 
 def test_spend_today_counts_down_and_restarts_after_top_up() -> None:
     day, spent = money.spend_today(None, "2026-12-10", Decimal("10.00"))
-    assert spent == Decimal("0") and day == {"date": "2026-12-10", "start": "10.00"}
+    assert spent == Decimal("0") and day == {"date": "2026-12-10", "start": "10.00", "currency": "USD"}
     day, spent = money.spend_today(day, "2026-12-10", Decimal("9.37"))
     assert spent == Decimal("0.63")
     day, spent = money.spend_today(day, "2026-12-10", Decimal("20.00"))  # topped up mid-day
@@ -89,3 +89,40 @@ def test_display_rounding_is_half_up_once() -> None:
     assert money.usd(Decimal("0.005")) == "$0.01"
     assert money.usd(Decimal("1234.565")) == "$1,234.57"
     assert money.usd_fine(Decimal("0.0115783")) == "$0.0116"
+
+
+def test_spend_today_restarts_when_the_currency_changes_and_handles_debt() -> None:
+    day = {"date": "2026-12-10", "start": "10.00"}  # an older record without a currency counts as USD
+    day, spent = money.spend_today(day, "2026-12-10", Decimal("9.00"))
+    assert spent == Decimal("1.00")
+    day, spent = money.spend_today(day, "2026-12-10", Decimal("70.00"), "CNY")  # the account is kept in yuan now
+    assert spent == Decimal("0") and day == {"date": "2026-12-10", "start": "70.00", "currency": "CNY"}
+    day, spent = money.spend_today({"date": "2026-12-10", "start": "0.25"}, "2026-12-10", Decimal("-0.75"))
+    assert spent == Decimal("1.00") and day["start"] == "0.25"  # in debt (Moonshot): still exact
+
+
+@pytest.mark.parametrize(
+    ("d", "cur", "shown"),
+    [
+        (Decimal("1234.565"), "USD", "$1,234.57"),
+        (Decimal("8.1"), "CNY", "¥8.10"),
+        (Decimal("-0.12"), "USD", "-$0.12"),
+        (Decimal("-0.001"), "USD", "$0.00"),
+        (Decimal("12.3"), "EUR", "12.30 EUR"),
+    ],
+)
+def test_amount_formats_once_with_the_currency(d: Decimal, cur: str, shown: str) -> None:
+    assert money.amount(d, cur) == shown
+
+
+def test_other_providers_parse_exactly() -> None:
+    assert money.parse_deepseek(body({"currency": "CNY", "total_balance": "20.50"})) == (Decimal("20.50"), "CNY")
+    assert money.parse_moonshot('{"data": {"available_balance": -1.25}}', "CNY") == (Decimal("-1.25"), "CNY")
+    total = '{"data": {"total_credits": 10.1, "total_usage": 0.2}}'
+    assert money.parse_openrouter(total) == (Decimal("9.9"), "USD")  # 10.1 - 0.2 exact, not 9.899999
+    with pytest.raises(money.BadAmount):
+        money.parse_openrouter('{"data": {"total_credits": "x", "total_usage": 1}}')
+    with pytest.raises(money.BadAmount, match="no balance"):
+        money.parse_moonshot('{"data": {}}', "USD")
+    with pytest.raises(money.BadAmount, match="negative"):
+        money.parse_openrouter('{"data": {"total_credits": -1, "total_usage": 0}}')

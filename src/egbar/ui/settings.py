@@ -1,5 +1,6 @@
-"""Settings window: start at login, what shows (one switch per item), your own harnesses, alert levels, how often
-each part is checked, the home server's address. Plain words, standard buttons (Save / Cancel). Saved to config.toml
+"""Settings window: start at login, what shows (one switch per item), the menu bar title, your own harnesses, model
+providers and model names, paid balances, model servers, alert levels, how often each part is checked, the home
+server. Plain words, standard buttons (Save / Cancel). Saved to config.toml
 atomically."""
 
 from __future__ import annotations
@@ -9,18 +10,16 @@ import re
 from copy import deepcopy
 from dataclasses import fields
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
-    QGridLayout,
     QGroupBox,
     QLabel,
     QLineEdit,
-    QPushButton,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
@@ -28,8 +27,21 @@ from PySide6.QtWidgets import (
 )
 
 from egbar import items, platform
-from egbar.config import CHECK_FIELDS, Config, Harness, check_value
+from egbar.config import (
+    BALANCE_KINDS,
+    CHECK_FIELDS,
+    SERVER_KINDS,
+    SERVER_URL,
+    TITLE_FIXED,
+    Balance,
+    Config,
+    Harness,
+    Provider,
+    Server,
+    check_value,
+)
 from egbar.model import ItemView
+from egbar.ui.grid import Column, RowGrid
 
 INTERVAL_NAMES = {
     "proxy_routes": "Proxy routes",
@@ -42,7 +54,8 @@ INTERVAL_NAMES = {
     "opencode_usage": "OpenCode use today",
     "agent_deck": "Agent Deck",
     "clis": "Other harnesses",
-    "deepseek": "DeepSeek balance",
+    "balances": "Balances",
+    "model_servers": "Model servers",
     "tailscale": "Tailscale",
     "update_check": "Update check",
 }
@@ -93,12 +106,6 @@ def validate(cfg: Config) -> str:
     """Return a plain sentence for the first problem, or '' when everything is usable."""
     t = cfg.thresholds
     try:
-        low = Decimal(t.deepseek_low)
-        if not low.is_finite() or low < 0:
-            raise InvalidOperation
-    except InvalidOperation:
-        return "DeepSeek low balance must be an amount like 0.50."
-    try:
         ram = Decimal(t.ram_low_gb)
         if not ram.is_finite() or ram < 0:
             raise InvalidOperation
@@ -115,6 +122,8 @@ def validate(cfg: Config) -> str:
         if h.program in programs:
             return f"The program {h.program} is listed twice under Your harnesses."
         programs.add(h.program)
+    if problem := validate_lists(cfg):
+        return problem
     f = cfg.forge  # every server field may stay empty (not used); a filled one must be usable
     if len(f.name.strip()) > 30:
         return "The server's name may be up to 30 letters."
@@ -140,6 +149,59 @@ def validate(cfg: Config) -> str:
             example = FORGE_EXAMPLES[name]
             return f"{FORGE_NAMES[name]}: use a plain name, path or address like {example}, or leave it empty."
     return ""
+
+
+def _amount_ok(text: str) -> bool:
+    try:
+        d = Decimal(text)
+    except InvalidOperation:
+        return False
+    return d.is_finite() and d >= 0
+
+
+def validate_lists(cfg: Config) -> str:
+    """Providers, model names, balances, model servers and the menu bar: the first problem, or ''."""
+    ids: set[str] = set()
+    for p in cfg.providers:
+        if not items.PROVIDER_ID.match(p.id):
+            return "Each provider needs its name as the usage log writes it, like nvidia_nim (no spaces)."
+        if p.id in ids:
+            return f"The provider {p.id} is listed twice."
+        ids.add(p.id)
+        if len(p.name) > 40 or len(p.short) > 12:
+            return f"{p.id}: the name may be up to 40 letters and the menu bar label up to 12."
+        if any(len(m) > 100 for m in p.match):
+            return f"{p.id}: each model or alias fragment may be up to 100 letters."
+    for frag, name in cfg.model_names.items():
+        if not frag or not name or len(frag) > 100 or len(name) > 40:
+            return "Each model name needs a part of the model id and a name of up to 40 letters."
+    kinds: set[str] = set()
+    for b in cfg.balances:
+        if b.kind in kinds:
+            return f"{BALANCE_KINDS[b.kind]} is listed twice under Balances."
+        kinds.add(b.kind)
+        if not _amount_ok(b.low):
+            return f"{BALANCE_KINDS[b.kind]}: the low balance must be an amount like 0.50."
+        if b.key_file and not Path(b.key_file).expanduser().is_file():
+            return f"{BALANCE_KINDS[b.kind]}: the key file {b.key_file} was not found."
+    urls: set[str] = set()
+    for srv in cfg.servers:
+        if not SERVER_URL.match(srv.url):
+            return "Each model server needs an address like http://192.168.1.20:11434."
+        if srv.url in urls:
+            return f"The model server {srv.url} is listed twice."
+        urls.add(srv.url)
+        if len(srv.name) > 40:
+            return "A model server's name may be up to 40 letters."
+        if srv.key_file and not Path(srv.key_file).expanduser().is_file():
+            return f"{srv.url}: the key file {srv.key_file} was not found."
+    if len(cfg.title) > 4:
+        return "The menu bar can show up to 4 things; untick some."
+    return ""
+
+
+def _split(text: str) -> list[str]:
+    return [x.strip() for x in text.split(",") if x.strip()]
 
 
 def item_rows(views: list[ItemView]) -> list[ItemView]:
@@ -192,6 +254,25 @@ class SettingsDialog(QDialog):
             gl.addWidget(cb)
         v.addWidget(g)
 
+        g = QGroupBox("Menu bar")
+        ml = QVBoxLayout(g)
+        note = QLabel("What the menu bar title shows (up to 4). Providers and balances appear here once found.")
+        note.setWordWrap(True)
+        ml.addWidget(note)
+        parts: dict[str, str] = dict(TITLE_FIXED)
+        for view in self.views:
+            if view.key.startswith((items.PROVIDER_PREFIX, items.BALANCE_PREFIX)):
+                parts[view.key] = view.name
+        for part in self.cfg.title:
+            parts.setdefault(part, part)
+        self.title_boxes: dict[str, QCheckBox] = {}
+        for part, label in parts.items():
+            cb = QCheckBox(label)
+            cb.setChecked(part in self.cfg.title)
+            self.title_boxes[part] = cb
+            ml.addWidget(cb)
+        v.addWidget(g)
+
         g = QGroupBox("Your harnesses")
         hl = QVBoxLayout(g)
         note = QLabel(
@@ -200,26 +281,102 @@ class SettingsDialog(QDialog):
         )
         note.setWordWrap(True)
         hl.addWidget(note)
-        self.harness_grid = QGridLayout()
-        self.harness_grid.addWidget(QLabel("Name"), 0, 0)
-        self.harness_grid.addWidget(QLabel("Program"), 0, 1)
-        hl.addLayout(self.harness_grid)
-        self.harness_rows: list[tuple[QLineEdit, QLineEdit, QPushButton]] = []
-        self._grid_row = 0
+        self.harness_grid = RowGrid([Column("Name", "Random"), Column("Program", "random")], "Add harness")
+        self.harness_rows = self.harness_grid.rows
         for h in self.cfg.harnesses:
             self._add_harness(h.name, h.program)
-        add = QPushButton("Add harness")
-        add.clicked.connect(lambda: self._add_harness("", ""))
-        hl.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
+        hl.addWidget(self.harness_grid)
+        v.addWidget(g)
+
+        g = QGroupBox("Providers")
+        pl = QVBoxLayout(g)
+        seen = [
+            vw.key.removeprefix(items.PROVIDER_PREFIX) for vw in self.views if vw.key.startswith(items.PROVIDER_PREFIX)
+        ]
+        note = QLabel(
+            "Every provider in the proxy's usage log shows with its calls today. Add one here to name it, give it a "
+            "menu bar label, count models for it (parts of the model or alias name, comma between, for calls the log "
+            "does not name a provider for) or set its free caps."
+            + (f" Seen so far: {', '.join(seen)}." if seen else "")
+        )
+        note.setWordWrap(True)
+        pl.addWidget(note)
+        self.provider_grid = RowGrid(
+            [
+                Column("Provider", "nvidia_nim", tip="As the usage log names it, or a name of your own"),
+                Column("Name", "NVIDIA"),
+                Column("Label", "NV", tip="Short label for the menu bar"),
+                Column("Models", "nvidia/, mistralai/", tip="Parts of model or alias names counted for it"),
+                Column("A minute", number=True, tip="Free calls a minute (none = no cap)"),
+                Column("A month", number=True, tip="Calls a month (none = no cap)"),
+            ],
+            "Add provider",
+        )
+        for pr in self.cfg.providers:
+            self.provider_grid.add_row([pr.id, pr.name, pr.short, ", ".join(pr.match), pr.per_minute, pr.per_month])
+        pl.addWidget(self.provider_grid)
+        note = QLabel("Model names: a part of a model id and the name to show for it (else the id is shown).")
+        note.setWordWrap(True)
+        pl.addWidget(note)
+        self.names_grid = RowGrid(
+            [Column("Part of the id", "nemotron-3.5-super"), Column("Name", "Nemotron Super")], "Add name"
+        )
+        for frag, name in self.cfg.model_names.items():
+            self.names_grid.add_row([frag, name])
+        pl.addWidget(self.names_grid)
+        v.addWidget(g)
+
+        g = QGroupBox("Balances")
+        bl = QVBoxLayout(g)
+        note = QLabel(
+            "Paid balances read from the provider. A balance shows by itself once its key is in "
+            "~/.config/egbar/keys/<provider>.key (e.g. deepseek.key), its usual environment variable or the "
+            "keychain item <provider>-api-key. Add one here for another key file or alert level."
+        )
+        note.setWordWrap(True)
+        bl.addWidget(note)
+        self.balance_grid = RowGrid(
+            [
+                Column("Provider", choices=BALANCE_KINDS),
+                Column("Name", "DeepSeek"),
+                Column("Key file", "~/.config/egbar/keys/deepseek.key", tip="Empty = the usual places"),
+                Column("Alert under", "0.50", tip="In the balance's currency"),
+            ],
+            "Add balance",
+            choice_counts=True,
+        )
+        for b in self.cfg.balances:
+            self.balance_grid.add_row([b.kind, b.name, b.key_file, b.low])
+        bl.addWidget(self.balance_grid)
+        v.addWidget(g)
+
+        g = QGroupBox("Model servers")
+        sl = QVBoxLayout(g)
+        self.scan_local = QCheckBox(
+            "Look for model servers on this computer (LiteLLM, Ollama, LM Studio, llama.cpp, vLLM at their usual ports)"
+        )
+        self.scan_local.setChecked(self.cfg.scan_local)
+        sl.addWidget(self.scan_local)
+        note = QLabel("Servers elsewhere (another computer, another port): add their address.")
+        note.setWordWrap(True)
+        sl.addWidget(note)
+        self.server_grid = RowGrid(
+            [
+                Column("Name", "Ollama on the desk PC"),
+                Column("Address", "http://192.168.1.20:11434"),
+                Column("Kind", choices=SERVER_KINDS),
+                Column("Key file", tip="Only for a server that wants a key to list its models"),
+            ],
+            "Add server",
+        )
+        for srv in self.cfg.servers:
+            self.server_grid.add_row([srv.name, srv.url, srv.kind, srv.key_file])
+        sl.addWidget(self.server_grid)
         v.addWidget(g)
 
         g = QGroupBox("Alert levels")
         fl = QFormLayout(g)
         t = self.cfg.thresholds
-        self.deepseek_low = QLineEdit(t.deepseek_low)
-        fl.addRow("DeepSeek low balance (USD)", self.deepseek_low)
-        self.nvidia = self._spin(t.nvidia_rpm, 1, 1000)
-        fl.addRow("NVIDIA calls a minute (free cap)", self.nvidia)
         self.plan_warn = self._spin(t.plan_warn, 1, 100, "%")
         fl.addRow("Claude plan amber from", self.plan_warn)
         self.plan_bad = self._spin(t.plan_bad, 1, 100, "%")
@@ -228,8 +385,6 @@ class SettingsDialog(QDialog):
         fl.addRow("Server disk alert from", self.disk)
         self.ram = QLineEdit(t.ram_low_gb)
         fl.addRow("Server low memory under (GB)", self.ram)
-        self.cohere = self._spin(t.cohere_month, 1, 1_000_000)
-        fl.addRow("Cohere calls a month", self.cohere)
         self.stale = self._spin(t.stale_after_s, 30, 3600, " s")
         fl.addRow("Data counts as old after", self.stale)
         v.addWidget(g)
@@ -275,26 +430,10 @@ class SettingsDialog(QDialog):
         self.resize(460, 640)
 
     def _add_harness(self, name: str, program: str) -> None:
-        self._grid_row += 1  # grid rows are never reused, so a removed row leaves no clash
-        row = self._grid_row
-        n, p = QLineEdit(name), QLineEdit(program)
-        n.setPlaceholderText("Random")
-        p.setPlaceholderText("random")
-        remove = QPushButton("Remove")
-        self.harness_rows.append((n, p, remove))
-        remove.clicked.connect(lambda: self._remove_harness(n))
-        self.harness_grid.addWidget(n, row, 0)
-        self.harness_grid.addWidget(p, row, 1)
-        self.harness_grid.addWidget(remove, row, 2)
+        self.harness_grid.add_row([name, program])
 
-    def _remove_harness(self, name_edit: QLineEdit) -> None:
-        for row in self.harness_rows:
-            if row[0] is name_edit:
-                for w in row:
-                    w.hide()
-                    w.deleteLater()
-                self.harness_rows.remove(row)
-                return
+    def _remove_harness(self, name_edit: QWidget) -> None:
+        self.harness_grid.remove_row(name_edit)
 
     @staticmethod
     def _spin(value: int, lo: int, hi: int, suffix: str = "") -> QSpinBox:
@@ -309,19 +448,27 @@ class SettingsDialog(QDialog):
         for key, (cb, was) in self.shows.items():
             if key in c.show or cb.isChecked() != was:  # untouched new finds stay undecided: the Found card asks
                 c.show[key] = cb.isChecked()
-        c.harnesses = [
-            Harness(n.text().strip(), p.text().strip())
-            for n, p, _ in self.harness_rows
-            if n.text().strip() or p.text().strip()
+        c.harnesses = [Harness(str(n), str(p)) for n, p in self.harness_grid.values()]
+        c.providers = [
+            Provider(str(pid), str(name), str(short), _split(str(match)), int(minute), int(month))
+            for pid, name, short, match, minute, month in self.provider_grid.values()
         ]
+        c.model_names = {str(frag): str(name) for frag, name in self.names_grid.values()}
+        c.balances = [
+            Balance(str(kind), str(name), str(key), str(low) or "0.50")
+            for kind, name, key, low in self.balance_grid.values()
+        ]
+        c.servers = [
+            Server(str(name), str(url).rstrip("/"), str(kind), str(key))
+            for name, url, kind, key in self.server_grid.values()
+        ]
+        c.scan_local = self.scan_local.isChecked()
+        c.title = [part for part, cb in self.title_boxes.items() if cb.isChecked()]
         t = c.thresholds
-        t.deepseek_low = self.deepseek_low.text().strip()
-        t.nvidia_rpm = self.nvidia.value()
         t.plan_warn = self.plan_warn.value()
         t.plan_bad = self.plan_bad.value()
         t.disk_bad = self.disk.value()
         t.ram_low_gb = self.ram.text().strip()
-        t.cohere_month = self.cohere.value()
         t.stale_after_s = self.stale.value()
         for key, sb in self.intervals.items():
             setattr(c.intervals, key, sb.value())

@@ -1,6 +1,7 @@
 """Home server health: a read-only ssh probe. One round trip reads disk, free memory and running containers, and
-whatever the owner named in Settings: the AI proxy container (health, restarts, its usage log and Cohere month
-count), a control panel service, a backup service and a backup copy service. Nothing about any server is built in.
+whatever the owner named in Settings: the AI proxy container (health, restarts, its usage log and its calls this
+month per provider and model), a control panel service, a backup service and a backup copy service. Nothing
+about any server is built in.
 
 Nothing here changes anything on the server: every command in PROBE only reads."""
 
@@ -26,15 +27,19 @@ m=""; [ -n "$MS" ] && m=$(systemctl show "$MS" -p Result --value 2>/dev/null)
 d=$(df --output=pcent / | tail -1 | tr -dc 0-9)
 r=$(awk '/MemAvailable/{printf "%.1f", $2/1048576}' /proc/meminfo)
 n=$(docker ps -q 2>/dev/null | wc -l)
-co=""; [ -n "$PC" ] && [ -n "$PL" ] && co=$(docker exec "$PC" python3 -c 'import json,sys,time
-t=time.localtime(); ms=time.mktime((t.tm_year,t.tm_mon,1,0,0,0,0,0,-1)); n=0
+mo=""; [ -n "$PC" ] && [ -n "$PL" ] && mo=$(docker exec "$PC" python3 -c 'import json,sys,time
+t=time.localtime(); ms=time.mktime((t.tm_year,t.tm_mon,1,0,0,0,0,0,-1)); n={}
 for l in open(sys.argv[1]):
-    if "cohere" in l:
-        try: r=json.loads(l)
-        except ValueError: continue
-        n+=r.get("provider")=="cohere" and r.get("ts",0)>=ms and not r.get("cache")
-print(n)' "$PL" 2>/dev/null)
-echo "{\"proxy\":\"${h% *}\",\"restarts\":${h#* },\"ctrl\":\"$c\",\"backup\":\"$b\",\"backup_at\":\"$bt\",\"mirror\":\"$m\",\"disk\":${d:-0},\"ram_gb\":${r:-0},\"running\":$n,\"cohere_month\":${co:-null}}"
+    if l.startswith("{\"ts\": "):
+        try:
+            if float(l[7:l.index(",")])<ms: continue
+        except ValueError: pass
+    try: r=json.loads(l)
+    except ValueError: continue
+    if not isinstance(r,dict) or not r.get("model") or r.get("cache") or not isinstance(r.get("ts"),(int,float)) or r["ts"]<ms: continue
+    k="\t".join(str(r.get(x) or "") for x in ("provider","model","alias")); n[k]=n.get(k,0)+1
+print(json.dumps(n,separators=(",",":")))' "$PL" 2>/dev/null)
+echo "{\"proxy\":\"${h% *}\",\"restarts\":${h#* },\"ctrl\":\"$c\",\"backup\":\"$b\",\"backup_at\":\"$bt\",\"mirror\":\"$m\",\"disk\":${d:-0},\"ram_gb\":${r:-0},\"running\":$n,\"month\":${mo:-null}}"
 echo ---
 [ -n "$PC" ] && [ -n "$PL" ] && docker exec "$PC" tail -n 3000 "$PL" 2>/dev/null
 """  # noqa: E501
@@ -87,8 +92,8 @@ def parse(stdout: str) -> tuple[dict[str, Any] | None, str]:
         if not isinstance(info.get(key), kind) or isinstance(info.get(key), bool):
             return None, ""
     info["ram_gb"] = str(info["ram_gb"])
-    if not isinstance(info.get("cohere_month"), int) or isinstance(info.get("cohere_month"), bool):
-        info["cohere_month"] = None
+    if not isinstance(info.get("month"), dict):
+        info["month"] = None  # calls this month per provider/model/alias (usage.server_month reads it)
     return info, log
 
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from egbar import procs
+from egbar import harnesses, procs, secrets
 from egbar.config import Config
 from egbar.model import SourceResult
 from egbar.sources import Context
@@ -34,6 +34,16 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setattr(procs, "_extra_dirs", lambda: [])  # never find the real opencode / agent-deck / ssh
+    # never this computer's own apps, processes, keychain or tool settings
+    monkeypatch.setattr(procs, "processes", lambda: [])
+    monkeypatch.setattr(harnesses, "claude_app_candidates", lambda: [])
+    monkeypatch.setattr(harnesses, "opencode_app_candidates", lambda: [])
+    monkeypatch.setattr(harnesses, "opencode_cli_candidates", lambda: [])
+    monkeypatch.setattr(harnesses, "app_roots", lambda names: [])
+    monkeypatch.setattr(secrets, "from_keyring", lambda service: None)
+    for env in ("CLAUDE_CONFIG_DIR", "KIMI_CODE_HOME", "CODEX_HOME", "DEEPSEEK_API_KEY", "MOONSHOT_API_KEY"):
+        monkeypatch.delenv(env, raising=False)
+    monkeypatch.setenv("NPM_CONFIG_PREFIX", str(tmp_path / "npm"))
     return tmp_path
 
 
@@ -120,10 +130,33 @@ def forge_info(**over: object) -> dict[str, object]:
         "disk": 22,
         "ram_gb": "5.0",
         "running": 12,
-        "cohere_month": 2,
+        "month": {"cohere\trerank-v5\tcohere-rerank": 2},
     }
     info.update(over)
     return info
+
+
+def balance(kind: str, amount: str, currency: str = "USD", low: str = "0.50", **over: object) -> dict[str, object]:
+    """One answered balance, as the balances source returns it."""
+    from decimal import Decimal
+
+    from egbar.config import BALANCE_KINDS
+    from egbar.sources.balances import top_up_url
+
+    b: dict[str, object] = {
+        "kind": kind,
+        "name": BALANCE_KINDS[kind],
+        "low": Decimal(low),
+        "top_up": top_up_url(kind),
+        "ok": True,
+        "error": "",
+        "balance": Decimal(amount),
+        "currency": currency,
+        "spent": Decimal("0"),
+        "named": False,
+    }
+    b.update(over)
+    return b
 
 
 def healthy_results(now: float | None = None) -> dict[str, SourceResult]:
@@ -146,9 +179,8 @@ def healthy_results(now: float | None = None) -> dict[str, SourceResult]:
         "opencode": ok("opencode", installed=True, running=True, url="http://127.0.0.1:1", sessions=[]),
         "opencode_usage": ok("opencode_usage", installed=False),
         "agent_deck": ok("agent_deck", installed=False),
-        "deepseek": ok(
-            "deepseek", balance=__import__("decimal").Decimal("4.53"), spent=__import__("decimal").Decimal("0")
-        ),
+        "balances": ok("balances", balances=[balance("deepseek", "4.53")]),
+        "model_servers": ok("model_servers", servers=[]),
         "tailscale": ok("tailscale", state="on", address="100.101.1.2"),
         "update_check": ok("update_check", latest=None, newer=False, current="2.0.0"),
     }
@@ -163,4 +195,4 @@ def all_text(status: object) -> str:
     return json.dumps(status.to_json(), default=_default)  # type: ignore[attr-defined]
 
 
-__all__ = ["FIXTURES", "all_text", "forge_info", "healthy_results", "ok", "os"]
+__all__ = ["FIXTURES", "all_text", "balance", "forge_info", "healthy_results", "ok", "os"]

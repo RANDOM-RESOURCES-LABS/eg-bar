@@ -42,12 +42,13 @@ class Source:
 def all_sources() -> list[Source]:
     from egbar.sources import (
         agent_deck,
+        balances,
         claude_plan,
         claude_sessions,
         clis,
-        deepseek,
         forge_ssh,
         local_models,
+        model_servers,
         opencode,
         opencode_usage,
         proxy_routes,
@@ -67,7 +68,8 @@ def all_sources() -> list[Source]:
         Source("opencode_usage", 22, opencode_usage.check),
         Source("agent_deck", 18, agent_deck.check),
         Source("clis", 8, clis.check),
-        Source("deepseek", 10, deepseek.check),
+        Source("balances", 10, balances.check),
+        Source("model_servers", 8, model_servers.check),
         Source("tailscale", 8, tailscale.check),
         Source("update_check", 25, update_check.check),
     ]

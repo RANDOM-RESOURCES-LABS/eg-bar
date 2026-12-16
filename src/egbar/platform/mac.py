@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from egbar import procs
+from egbar.harnesses import opencode_app, opencode_cli
 from egbar.platform import OpenFailed, cocoa, spawn
 
 LABEL = "com.eg.egbar"
@@ -24,11 +25,14 @@ def open_claude() -> None:
 
 
 def open_opencode() -> None:
-    for app in (Path.home() / "Applications" / "OpenCode EG.app", Path("/Applications/OpenCode.app")):
-        if app.is_dir():
-            spawn(["/usr/bin/open", str(app)])
-            return
-    open_terminal(str(Path.home()), ["opencode"])
+    app = opencode_app()
+    if app is not None:
+        spawn(["/usr/bin/open", str(app.parents[2])])  # .../OpenCode.app/Contents/MacOS/OpenCode -> the .app
+        return
+    exe = opencode_cli()
+    if not exe:
+        raise OpenFailed("OpenCode is not installed")
+    open_terminal(str(Path.home()), [exe])
 
 
 def _applescript_string(s: str) -> str:

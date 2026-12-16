@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 
 from egbar import procs
+from egbar.harnesses import opencode_app, opencode_cli
 from egbar.platform import OpenFailed, spawn
 
 TERMINALS = (  # name, flag before the command to run
@@ -29,7 +30,14 @@ def open_claude() -> None:
 
 
 def open_opencode() -> None:
-    open_terminal(str(Path.home()), ["opencode"])
+    app = opencode_app()
+    if app is not None:
+        spawn([str(app)])
+        return
+    exe = opencode_cli()
+    if not exe:
+        raise OpenFailed("OpenCode is not installed")
+    open_terminal(str(Path.home()), [exe])
 
 
 def open_terminal(cwd: str, argv: list[str] | None) -> None:

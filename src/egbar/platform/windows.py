@@ -10,35 +10,29 @@ import sys
 from pathlib import Path
 
 from egbar import procs
+from egbar.harnesses import claude_app_candidates, first_file, opencode_app, opencode_cli
 from egbar.platform import OpenFailed, spawn
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE = "EG Bar"
 
 
-def _local() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-
-
-def _first(paths: list[Path]) -> Path | None:
-    return next((p for p in paths if p.is_file()), None)
-
-
 def open_claude() -> None:
-    exe = _first([_local() / "AnthropicClaude" / "claude.exe", _local() / "Programs" / "Claude" / "Claude.exe"])
+    exe = first_file(claude_app_candidates())
     if not exe:
         raise OpenFailed("the Claude app was not found on this PC")
     spawn([str(exe)])
 
 
 def open_opencode() -> None:
-    exe = _first(
-        [_local() / "Programs" / "OpenCode" / "OpenCode.exe", _local() / "Programs" / "opencode" / "OpenCode.exe"]
-    )
-    if exe:
-        spawn([str(exe)])
+    app = opencode_app()
+    if app:
+        spawn([str(app)])
         return
-    open_terminal(str(Path.home()), ["opencode"])
+    exe = opencode_cli()
+    if not exe:
+        raise OpenFailed("OpenCode is not installed")
+    open_terminal(str(Path.home()), [exe])
 
 
 def open_terminal(cwd: str, argv: list[str] | None) -> None:

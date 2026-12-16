@@ -77,7 +77,12 @@ def open_action(a: Action) -> None:
     elif a.kind == "terminal":
         impl.open_terminal(safe_dir(a.cwd), None)
     elif a.kind == "opencode_session":
-        impl.open_terminal(safe_dir(a.cwd), ["opencode", "-s", safe_id(a.target)])
+        from egbar.harnesses import opencode_cli
+
+        exe = opencode_cli()
+        if not exe:
+            raise OpenFailed("OpenCode is not installed")
+        impl.open_terminal(safe_dir(a.cwd), [exe, "-s", safe_id(a.target)])
     elif a.kind == "agent_deck":
         if a.target:
             impl.agent_deck_switch(safe_id(a.target))

@@ -246,6 +246,13 @@ old script's newer providers (Cerebras, Gemini, Cohere month, Cloudflare) are ke
 (Mac/Linux, `--local` for a dist/ build), `scripts/install.ps1`. CI: `.github/workflows/ci.yml` (3 OSes),
 `release.yml` (tag `v*`, tag must equal `egbar.__version__`).
 
+## Config v3 (2026-12-17)
+Nothing about one setup is built in: providers come from the proxy's usage log (`usage.py`, names/limits from
+Settings `[[providers]]`), balances from keys found in the usual places or `[[balances]]` (`sources/balances.py`:
+DeepSeek, Moonshot global/China, OpenRouter), model servers from the usual local ports or `[[servers]]`
+(`sources/model_servers.py`), harness CLIs/apps from one table (`harnesses.py`). Items `provider:<id>`,
+`balance:<kind>`, `server:<kind>@<addr>`. Older configs migrate in `config.migrate`.
+
 ## Not done (named)
 - Install on this Mac and retire the old Swift EG Bar (owner's look first; `scripts/install.sh`), then the README
   pointer in `EG-FORGE/mac/eg-bar` and the GENERAL map (§11 items 2 and 5).

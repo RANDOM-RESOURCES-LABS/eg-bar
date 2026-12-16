@@ -6,7 +6,7 @@ import json
 from decimal import Decimal
 from typing import Any
 
-from egbar import procs
+from egbar import harnesses, procs
 from egbar.model import SourceResult
 from egbar.sources import Context, arr, obj
 
@@ -56,8 +56,11 @@ def parse(text: str) -> dict[str, Any]:
 
 
 def check(ctx: Context) -> SourceResult:
+    exe = harnesses.opencode_cli()
+    if not exe:
+        return SourceResult("opencode_usage", ok=True, data={"installed": False})
     try:
-        r = procs.run(["opencode", "stats", "--days", "0", "--json"], timeout=20)
+        r = procs.run([exe, "stats", "--days", "0", "--json"], timeout=20)
     except procs.ToolMissing:
         return SourceResult("opencode_usage", ok=True, data={"installed": False})
     except procs.ToolTimeout:
