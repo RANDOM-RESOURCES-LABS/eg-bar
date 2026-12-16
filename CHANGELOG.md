@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.0
+- No providers, balances or model servers built in: EG Bar shows what it finds and what you add in Settings.
+- Providers come from the proxy's usage log (any LiteLLM provider); Settings > Providers gives names, menu bar
+  labels, model fragments and per-minute / per-month limits. Settings > Model names renames models.
+- Balances: DeepSeek (USD or CNY), Moonshot (global and China, below zero when in debt) and OpenRouter. A balance
+  shows once its key is in `~/.config/egbar/keys/<provider>.key`, its usual environment variable or the keychain
+  item `<provider>-api-key`; Settings > Balances sets another key file or alert level. Exact amounts, currency kept.
+- Model servers: LiteLLM, Ollama, LM Studio, llama.cpp and vLLM found on this computer at their usual ports, plus
+  any server added by address in Settings (read-only checks).
+- Menu bar: choose up to 4 things (Claude plan, calls today, any provider or balance).
+- A harness's desktop app shows as "app open" without also counting as a running program.
+- Older settings files upgrade themselves; your switches and limits are kept.
+
 ## 2.0.7
 - The home server has a name you choose (Settings > Home server > Name shown, default "Home server"); nothing about
   any particular server is built into the app. Its links are "Control panel" and "Admin page".
