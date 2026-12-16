@@ -1,6 +1,15 @@
 # EG Bar 2 status
 
-## HANDOFF 2026-12-17 (config v3, not released): nothing built in for providers, balances, servers
+## HANDOFF 2026-12-17 (v2.1.0): tagged, not published (GitHub Actions billing)
+- **State:** v2.1.0 committed, pushed and tagged (`5ce6650`). The release and CI runs did not start: GitHub says
+  "recent account payments have failed or your spending limit needs to be increased" (owner: Billing & plans).
+  No GitHub release exists for 2.1.0. Installed on this Mac with `install.sh --local` (2.1.0, LaunchAgent running).
+- **Checked:** pytest 167 passed locally; the PyInstaller build's `--text` run with the owner's real (migrated)
+  config: proxy and local models up, Cohere month count, DeepSeek $0.00 shown as empty, harness CLIs found.
+- **Next:** once billing is fixed, re-run the release: `gh run rerun 49933094581` (or delete and push the tag
+  again); then Windows `scripts\install.ps1`. Still not looked at: panel and Settings on screen.
+
+## HANDOFF 2026-12-17 (config v3; superseded: released as 2.1.0 above): nothing built in for providers, balances, servers
 - **State:** uncommitted on `main` (version still 2.0.7). Not built, not installed, not run against real providers.
 - **Built:** config v3 (`[[providers]]`, `[[balances]]`, `[[servers]]`, `model_names`, `title`); v1/v2 configs
   migrate (NVIDIA/Cohere/Cloudflare limits and the DeepSeek low level carried over only where switched on).
