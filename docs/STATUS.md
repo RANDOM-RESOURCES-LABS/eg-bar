@@ -1,6 +1,17 @@
 # EG Bar 2 status
 
-## HANDOFF 2026-12-17 (v2.1.0): tagged, not published (GitHub Actions billing)
+## HANDOFF 2026-12-17 (later): history cleaned; 2.1.0 released while the repo was briefly public
+- **History rewritten** (`git filter-repo --replace-text`, all commits and messages): the owner's real home network
+  address, Tailscale address, tailnet name and server MAC were replaced by example values (`192.168.1.20`,
+  `100.64.0.10`, `tailnet-name`, `02:11:22:33:44:55`). All tags were moved to the new commits and force-pushed by the
+  owner. Backup of the old history: `../eg-bar-backup-2026-12-17.bundle` (outside the repo). All 30 old Actions runs
+  were deleted (they named the old commit ids).
+- **Release:** the repo was made public so GitHub-hosted runners would start despite the Actions billing problem,
+  `v2.1.0` was pushed again (now `4367d18`) and built; the files were downloaded to `../eg-bar-2.1.0-release/`; the
+  repo was then made private again. Billing is still not fixed: CI on a private repo will not start until it is.
+- **Next:** Windows `scripts\install.ps1`; the panel and Settings on screen.
+
+## HANDOFF 2026-12-17 (v2.1.0; superseded by the block above): tagged, not published (GitHub Actions billing)
 - **State:** v2.1.0 committed, pushed and tagged (`5ce6650`). The release and CI runs did not start: GitHub says
   "recent account payments have failed or your spending limit needs to be increased" (owner: Billing & plans).
   No GitHub release exists for 2.1.0. Installed on this Mac with `install.sh --local` (2.1.0, LaunchAgent running).
