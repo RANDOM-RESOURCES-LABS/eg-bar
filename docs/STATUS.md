@@ -2,7 +2,7 @@
 
 ## HANDOFF 2026-12-17 (latest): repo public, CI green, 2.1.0 released
 - **Public for good** (owner: fine as long as nothing personal is in it). Code, scripts and packaging hold no
-  personal values (checked with git grep); the docs still name EG-FORGE and the owner's other projects as context.
+  personal values (checked with git grep); the docs name the owner's other projects as context; the server's own name was taken out of the docs too (now "home server").
   GitHub About rewritten (no personal setup; providers, balances, local model servers) + topics `llm`, `local-llm`.
 - **CI fix:** `test_opencode_service_not_running` failed on Windows only: `shutil.which` returns `opencode.CMD`
   (PATHEXT spelling); the test now compares without case. `v2.1.0` moved to that commit and released again.
@@ -48,10 +48,10 @@
 ## HANDOFF 2026-12-11 (v2.0.7): server named and checked from Settings; panel still under the mouse; README
 - **State:** v2.0.7 committed, pushed and tagged; installed on this Mac with `install.sh --local`, the only copy.
   v2.0.6 was tagged but not published (its smoke run expected sections on a clean machine; now it checks a status
-  was built). The owner's local `config.toml` got `forge.name = "EG-FORGE"` and their seven check names (backups
+  was built). The owner's local `config.toml` got `forge.name` (their server's name) and their seven check names (backups
   `config.toml.bak-*` beside it), so their screen is unchanged.
 - **Built:** `forge.name` (default "Home server") used on every screen; health check names are settings, quoted and
-  pattern-checked before the ssh command, empty = not checked; no EG-FORGE / EG CTRL / service names left in
+  pattern-checked before the ssh command, empty = not checked; no home server / EG CTRL / service names left in
   `src`, `packaging`, `scripts` or workflows (checked with git grep). Panel: no redraw without a change, background
   updates wait for the mouse to leave (the reported "disappearing while hovering": every 5 s tick rebuilt the whole
   panel under the cursor). README (install, first start, what is read, home server setup, own harness, settings and
@@ -63,8 +63,8 @@
 ## HANDOFF 2026-12-11 (v2.0.6): nothing personal built in; one EG Bar on the computer
 - **State:** v2.0.6 committed, pushed and tagged; installed on this Mac with `install.sh --local` (the build moved
   out of `dist/`), the only copy, running from LaunchAgent `com.eg.egbar`.
-- **Built:** EG-FORGE defaults are empty (were the owner's ssh name, LAN/Tailscale addresses, tailnet name, MAC):
-  sources skip routes and the ssh check that are not set up, rules hide EG-FORGE parts and their problems, links
+- **Built:** home server defaults are empty (were the owner's ssh name, LAN/Tailscale addresses, tailnet name, MAC):
+  sources skip routes and the ssh check that are not set up, rules hide home server parts and their problems, links
   only when set, wake asks for the MAC, Settings accepts empty fields with neutral examples as placeholders. The
   owner's own values were already in `~/Library/Application Support/EG Bar/config.toml` (checked: all 9 set), so
   nothing changes on this Mac. One copy only: `install.sh` keeps the old app just until the new one is in place
@@ -72,10 +72,10 @@
   `.previous` is removed when the new copy starts (`updater.remove_previous`).
 - **Cleaned on this Mac:** `~/Applications/EG Bar.app.previous` (2.0.4) and the repo's `dist/` and `build/` moved to
   the Trash. Search by bundle id now finds only `~/Applications/EG Bar.app`; no other EG Bar launch agent or app
-  (the old Swift EG Bar exists only as source in `EG-FORGE/mac/eg-bar`).
-- **Checked:** gates clean; pytest 129 passed (new: shipped defaults empty, no EG-FORGE parts/problems/links/NV
+  (the old Swift EG Bar exists only as source in the server repo's `mac/eg-bar`).
+- **Checked:** gates clean; pytest 129 passed (new: shipped defaults empty, no home server parts/problems/links/NV
   without it, sources skip what is not set up, Settings accepts empty, leftover copy removed at start). Live run with
-  an empty config: no EG-FORGE lines, bar not red, title without NV.
+  an empty config: no home server lines, bar not red, title without NV.
 
 ## HANDOFF 2026-12-11 (v2.0.5): what shows per item, setup, Found card, own harnesses, detachable panel; star back
 - **State:** v2.0.5 committed, pushed and tagged; installed on this Mac with `install.sh --local` (same code).
@@ -91,7 +91,7 @@
   problem and event, title, missing key not found, program-name matching, own harness, card buttons, two at a time,
   setup, Settings keeps untouched finds undecided, own harness rows and checks, header drag detaches, plain click
   does not). Looked at: panel with the Found card, setup window, Settings. Live `egbar --text` on this Mac: Aider
-  found (installed), Agent Deck no longer installed so not shown, EG-FORGE off right now (so local models and the
+  found (installed), Agent Deck no longer installed so not shown, home server off right now (so local models and the
   free-model providers are not found yet: they will be asked about when they answer).
 - **Not looked at:** the real drag on the Mac menu bar (tested offscreen only), Windows/Linux.
 
@@ -134,12 +134,12 @@
 ## HANDOFF 2026-12-11 (UI pass): v2.0.1
 - Panel redesigned after looking at it light and dark: header with the menu bar figures and a status pill
   (needs you / watch / all good / older data), Needs-you card (bold problem, advice as text, commands in a Copy box,
-  Wake EG-FORGE button), each section a rounded card under a small caps title, sub-lines (routes, sessions) indented,
+  Wake server button), each section a rounded card under a small caps title, sub-lines (routes, sessions) indented,
   Claude plan on one line with a meter (NVIDIA per minute too), idle counters (Groq 0, Proxy 0 tokens, OpenCode 0)
-  left out, EG-FORGE reason no longer repeated, quiet "›" open buttons, chevrons only on hover.
+  left out, home server reason no longer repeated, quiet "›" open buttons, chevrons only on hover.
 - 83 tests pass, gates clean. v2.0.1 built and installed on this Mac (`install.sh --local`).
 - **Mistake:** the 2.0.1 install moved the 2.0.0 copy into `EG Bar.app.previous`, which deleted the Swift EG Bar that
-  was kept there. Its source is untouched in `EG-FORGE/mac/eg-bar` (rebuild with its `build.sh` to go back).
+  was kept there. Its source is untouched in the server repo's `mac/eg-bar` (rebuild with its `build.sh` to go back).
   `install.sh` now keeps a Swift copy once as `EG Bar 1.app` and only rotates EG Bar 2 copies.
 
 ## HANDOFF 2026-12-11 (later): v2.0.0 released
@@ -150,14 +150,14 @@
   no stdout needed, error dialogs off, `os._exit` after the answer, smoke runs capped at 3 min, job 30 min.
 - **Installed on this Mac** (owner ran `scripts/install.sh --local`, same code as the release): `~/Applications/EG Bar.app`
   v2.0.0 runs from LaunchAgent `com.eg.egbar` (state running); the old Swift app is kept as `EG Bar.app.previous`.
-  Open problems it shows right now are real: DeepSeek balance $0.00; EG-FORGE ssh often slow to answer.
-- Next: owner compares it in the menu bar; `scripts\install.ps1` on Windows; README pointer in `EG-FORGE/mac/eg-bar`
+  Open problems it shows right now are real: DeepSeek balance $0.00; home server ssh often slow to answer.
+- Next: owner compares it in the menu bar; `scripts\install.ps1` on Windows; README pointer in the server repo's `mac/eg-bar`
   and the GENERAL map (other repos, not done here). Undo: move `EG Bar.app.previous` back and run the old `build.sh`.
 
 ## HANDOFF 2026-12-11: built, tested, packaged; pushed and v2.0.0 tagged (superseded: release done, see above)
 - **State:** all code committed on `main` and pushed to `RANDOM-RESOURCES-LABS/eg-bar`; tag `v2.0.0` pushed, which runs
   `release.yml` (Mac zip, Windows installer, Linux tar.gz, SHA256SUMS). Nothing installed on this Mac yet: the old Swift
-  EG Bar (`EG-FORGE/mac/eg-bar`, LaunchAgent `com.eg.egbar`) is still the one running. Nothing put on EG-FORGE.
+  EG Bar (the server repo's `mac/eg-bar`, LaunchAgent `com.eg.egbar`) is still the one running. Nothing put on the server.
 - **Built** (plan §4-§10): 12 sources (`src/egbar/sources/`), rules ported from `eg_bar.py` (same wording/thresholds)
   plus Proxies and Harnesses, collector (thread pool, per-source interval and hard timeout, no overlapping refresh,
   hung source shown as unknown), Decimal money (`money.py`), keys read in-process only (`secrets.py`), Mac
@@ -167,13 +167,13 @@
 - **Checked:** gates pass (ruff format/check, pyright 0 errors, pytest 78 passed, Qt offscreen). Live on this Mac:
   `egbar --text` shows every section with real data; snapshot light/dark looked at; the menu bar item measured
   141 px wide with title; PyInstaller build `dist/EG Bar.app` (88 MB) runs `--once` and `--snapshot`.
-- **Seen live:** EG-FORGE ssh often answers slowly ("timed out during banner exchange", 3-15 s): ConnectTimeout
+- **Seen live:** home server ssh often answers slowly ("timed out during banner exchange", 3-15 s): ConnectTimeout
   raised 5 → 10 s; the 3-check grace still applies. DeepSeek balance is $0.00 (shows as a problem, correctly).
 - **Not looked at:** the menu bar by eye (no screen capture permission here: the owner should glance at it), a real
   Windows PC (paths assumed), any Linux desktop (D8).
 - **Next:** 1) check the release run is green (`gh run list --repo RANDOM-RESOURCES-LABS/eg-bar`); 2) on this Mac run
   `scripts/install.sh` (replaces the old app, keeps `EG Bar.app.previous`, same LaunchAgent label) and compare with
-  the old bar; 3) on Windows run `scripts\install.ps1`; 4) then add a README line in `EG-FORGE/mac/eg-bar` pointing
+  the old bar; 3) on Windows run `scripts\install.ps1`; 4) then add a README line in the server repo's `mac/eg-bar` pointing
   here and update the GENERAL map (D4, plan §11.5).
 
 ## HANDOFF 2026-12-10: GitHub repo created (superseded)
@@ -197,10 +197,10 @@
 
 ## HANDOFF 2026-12-09: plan written, waiting for the owner's approval
 - State: folder created, docs only (`CLAUDE.md`, `docs/BUILD_PLAN.md`, this file). No code, no git repo yet, no
-  GitHub repo yet. Old EG Bar still running from `EG-FORGE/mac/eg-bar` (LaunchAgent `com.eg.egbar`).
+  GitHub repo yet. Old EG Bar still running from the server repo's `mac/eg-bar` (LaunchAgent `com.eg.egbar`).
 - Done: read the old EG Bar (Swift shell + `eg_bar.py` + `build.sh`), GENERAL map/status, global rules, design tools
   list; probed every data source on this Mac:
-  - Proxy: tunnel 127.0.0.1:14000 and LAN refused, Tailscale off on this Mac today → EG-FORGE unreachable from here
+  - Proxy: tunnel 127.0.0.1:14000 and LAN refused, Tailscale off on this Mac today → home server unreachable from here
     right now (the app must and will show that state).
   - `~/.claude/sessions/<pid>.json` has name, cwd, busy/idle, desktop vs terminal per live Claude Code session.
   - `~/.claude/usage-cache.json` (status line) has 5 h / 7 d %.

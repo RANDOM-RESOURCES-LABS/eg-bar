@@ -1,7 +1,7 @@
 [project]
 name = "egbar"
 version = "2.1.0"
-description = "EG Bar: menu bar / tray status for the owner's AI setup (proxies, usage, harnesses, EG-FORGE)."
+description = "EG Bar: menu bar / tray status for an AI coding setup (providers, usage, harnesses, model servers, optional home server)."
 requires-python = ">=3.13,<3.14"
 dependencies = [
   "PySide6-Essentials==6.12.1",

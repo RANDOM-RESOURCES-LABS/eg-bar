@@ -3,17 +3,17 @@
 Status: **approved 2026-12-09 (all D1-D10)**. **Built 2026-12-11** (v2.0.0): see STATUS for what was checked.
 
 One status app for the owner's AI setup that lives in the **macOS menu bar** and the **Windows system tray** (Linux
-tray as a plus). It replaces the Mac-only EG Bar (`EG-FORGE/mac/eg-bar`: SwiftUI shell + `eg_bar.py` data script).
-Everything is read automatically; the owner never types anything. Read-only towards EG-FORGE.
+tray as a plus). It replaces the Mac-only EG Bar (the server repo's `mac/eg-bar`: SwiftUI shell + `eg_bar.py` data script).
+Everything is read automatically; the owner never types anything. Read-only towards the home server.
 
 ---
 
 ## 1. What the old EG Bar does (kept, all of it)
-Read from `EG-FORGE/mac/eg-bar` (`EGBar.swift` 334 lines, `eg_bar.py` 444 lines, `build.sh`):
+Read from the server repo's `mac/eg-bar` (`EGBar.swift` 334 lines, `eg_bar.py` 444 lines, `build.sh`):
 - Title in the menu bar: `C 30% · NV 120` (Claude 5-hour % · NVIDIA calls today); red triangle when something needs
   the owner, clock badge when data is older than 3 min.
-- **Needs you** box: each problem with a fix (Copy for a command, Open for a link), "Wake EG-FORGE" when it is off.
-- **EG-FORGE** (one read-only ssh round trip): proxy container health + restarts, EG CTRL answering, backups + USB
+- **Needs you** box: each problem with a fix (Copy for a command, Open for a link), "Wake server" when it is off.
+- **Home server** (one read-only ssh round trip): proxy container health + restarts, EG CTRL answering, backups + USB
   mirror, containers / disk / RAM. Slow-but-serving grace (3 checks) after a power cut.
 - **This Mac**: Tailscale on/off, proxy :4000 reachable, local-model router :8080 up.
 - **Claude plan**: 5-hour and weekly % from `~/.claude/usage-cache.json` (written by `~/.claude/statusline.sh`),
@@ -37,9 +37,9 @@ Read from `EG-FORGE/mac/eg-bar` (`EGBar.swift` 334 lines, `eg_bar.py` 444 lines,
   - OpenCode background service (`opencode service status` → URL) and its sessions (`opencode api GET
     /api/session/active`, recent ones from `GET /api/session`).
   - Agent Deck sessions (`agent-deck status --json`, `agent-deck list --json`; Mac only, hidden when not installed).
-  - EG-FORGE reachability (from the proxy/ssh checks).
+  - Home server reachability (from the proxy/ssh checks).
 - **OpenCode usage today**: `opencode stats --days 0 --json` (sessions, prompts, tokens in/out/cache, cost, per model).
-- **Settings window**: intervals, thresholds, sections on/off, start at login, EG-FORGE address/MAC; stored in a
+- **Settings window**: intervals, thresholds, sections on/off, start at login, home server address/MAC; stored in a
   versioned `config.toml`, written atomically.
 - **Update check**: new release on GitHub → "Update available" line with one click to install.
 
@@ -76,7 +76,7 @@ EG-BAR/
       proxy_routes.py  local_models.py  forge_ssh.py  usage_log.py  claude_plan.py
       claude_sessions.py  opencode.py  agent_deck.py  deepseek.py  tailscale.py  update_check.py
     ui/ panel.py  rows.py  settings.py  theme.py  icons/
-    wol.py                  # Wake-on-LAN magic packet (stdlib), replaces calling EG-FORGE/eg-forge-wol.py
+    wol.py                  # Wake-on-LAN magic packet (stdlib), replaces calling the server repo's wake script
   tests/                    # see §10
   packaging/ egbar.spec  macos/Info.plist  macos/com.eg.egbar.plist  windows/installer.iss  linux/egbar.desktop
   .github/workflows/ ci.yml  release.yml
@@ -89,7 +89,7 @@ as "unknown" with its reason and never breaks the others (as the old script did)
 |---|---|---|---|---|
 | Proxy routes | `GET /health/liveliness` on tunnel, LAN, Tailscale **in parallel**; latency each | 30 s | 3 s each | each route up/down; "using: tunnel"; all down = **proxy down** |
 | Local model server | `GET /login` (as before) on `127.0.0.1:18080`, LAN `:8080`, Tailscale `:8080` | 60 s | 3 s | up / not answering |
-| EG-FORGE health | the old read-only ssh probe (`ssh -o BatchMode=yes eg-forge`): proxy container, restarts, EG CTRL, backups, mirror, disk, RAM, containers + last 3000 lines of `/data/usage.jsonl` | 60 s | 20 s | up / slow but serving (3-check grace) / **EG-FORGE off** |
+| Home server health | the old read-only ssh probe (`ssh -o BatchMode=yes <server>`): proxy container, restarts, EG CTRL, backups, mirror, disk, RAM, containers + last 3000 lines of `/data/usage.jsonl` | 60 s | 20 s | up / slow but serving (3-check grace) / **home server off** |
 | Requests today per model | local `~/.litellm/usage.jsonl` + server copy (from the probe) | with probe | — | per-model rows as before; "no calls yet today" |
 | Claude plan | `~/.claude/usage-cache.json` (written by the status line) | 60 s | — | 5 h / weekly %; stale after 6 h; "no data yet" |
 | Claude Code sessions | `~/.claude/sessions/*.json` (pid alive via psutil; `kind`, `entrypoint`, `status`, `name`, `cwd`) | 10 s | — | busy / idle / none |
@@ -113,7 +113,7 @@ and on network change
 Missing key → that line says "key missing" with where to put it (clipboard method, `SECRETS_RULES.md`).
 
 ## 6. States the whole app handles
-- **EG-FORGE off / unreachable**: one problem "EG-FORGE is off or unreachable", fix "Wake EG-FORGE" (+ "turn
+- **Home server off / unreachable**: one problem "The home server is off or unreachable", fix "Wake server" (+ "turn
   Tailscale on" when away and Tailscale is off). Usage rows fall back to the local log and say so.
 - **Proxy down but server up**: "Proxy is up on the server but this computer can't reach port 4000".
 - **Proxy container unhealthy / restarted / EG CTRL down / backup failed / disk ≥ 85 % / RAM < 1 GB**: as before,
@@ -135,9 +135,9 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 - **Panel** (click the icon; frameless popup placed at `QSystemTrayIcon.geometry()`, 380 px wide, closes when focus
   leaves): header with Refresh; **Needs you**; **Heads up** (low balances, see below); **Proxies** (routes, local models, best model now); **Usage** (Claude
   plan, proxy per model, NVIDIA/Groq headroom, OpenCode today, DeepSeek); **Harnesses** (Claude Code, OpenCode, Agent
-  Deck, EG-FORGE — each row clickable); **EG-FORGE** health; **Quick actions**; recent events (folded); footer
+  Deck, home server — each row clickable); **Home server** health; **Quick actions**; recent events (folded); footer
   "Updated 17:52 · read-only" + Settings + Quit. Rows: one line each, click to unfold details (as the old `LineRow`).
-- **Right-click menu** (all OSes): Refresh, Open panel, Wake EG-FORGE, Settings, Quit.
+- **Right-click menu** (all OSes): Refresh, Open panel, Wake server, Settings, Quit.
 - **Low balances are not problems** (owner, 2026-12-11): DeepSeek under the low line never turns the menu bar red or
   the level to bad. It shows as a slim **Heads up** strip at the top of the panel (coins, "DeepSeek balance low: $x",
   Top up, ×) with one OS notification when it starts. × hides it until the balance is back above the line, then it
@@ -145,7 +145,7 @@ Missing key → that line says "key missing" with where to put it (clipboard met
   `state.json` (`dismissed`). Lines running low (DeepSeek, Groq/Cerebras under 100 requests, Cohere at 75% of the
   month) get a small stack of four coins at the right of the row; the header pill says Watch.
 - **What shows** (owner, 2026-12-11; `items.py`): one switch per item (AI proxy, local models, Claude plan, free
-  models, NVIDIA, Groq, Cerebras, Gemini, Cohere, Cloudflare, DeepSeek, Claude Code, OpenCode, Agent Deck, EG-FORGE,
+  models, NVIDIA, Groq, Cerebras, Gemini, Cohere, Cloudflare, DeepSeek, Claude Code, OpenCode, Agent Deck, home server,
   Tailscale, recent events, and each harness CLI). An item is *found* once seen on this computer (installed tool,
   key file, data from it, or a source answering with an error: something there but failing); found stays found
   (`state.json` `found`). Shown = the owner's choice (`config.toml` `[show]`), else found and not put off; items
@@ -163,9 +163,9 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 - **Detachable panel**: drag the panel's header and let go: it stays open as a small always-on-top window where it
   was dropped (does not close when you click elsewhere or open something). A click on the menu bar icon brings it
   back under the bar as the popup; Esc closes it.
-- **Nothing personal built in** (owner, 2026-12-11): every EG-FORGE setting (ssh name, addresses, MAC, tunnels,
+- **Nothing personal built in** (owner, 2026-12-11): every home server setting (ssh name, addresses, MAC, tunnels,
   links) is empty by default; the owner's values live only in their own `config.toml`. Until set, the proxy routes,
-  local models, EG-FORGE health and wake stay out of sight (not found), EG-FORGE links are left out of Links, the
+  local models, home server health and wake stay out of sight (not found), home server links are left out of Links, the
   title has no NV count, and Settings accepts the fields empty (filled ones must be usable).
 - **Server named and checked from Settings** (owner, 2026-12-11): the screens call it by `forge.name` (default
   "Home server"); the health probe gets the owner's container/service names and health address as shell variables
@@ -175,7 +175,7 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 - **Panel stays still under the mouse**: no redraw when nothing on screen changed; a background update waits until
   the mouse leaves (at most a minute); Refresh, choices and Dismiss redraw at once.
 - **Settings**: start at login, what shows (per item, "not found yet" marked), your harnesses, intervals,
-  thresholds (DeepSeek low, NVIDIA/min, plan %), EG-FORGE host/IP/MAC, ssh host alias. Plain words, standard labels.
+  thresholds (DeepSeek low, NVIDIA/min, plan %), home server host/IP/MAC, ssh host alias. Plain words, standard labels.
   `config.toml` version 2: a v1 section that was off turns its items off.
 - **One click to open**: Claude desktop session → Claude app; Claude terminal session inside Agent Deck →
   `agent-deck switch <id>`; other terminal session → terminal at its folder; OpenCode → OpenCode app (Mac
@@ -197,7 +197,7 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 - `release.yml` on tag `v*`: PyInstaller builds on `macos-15-intel` (x86_64), `windows-latest`, `ubuntu-latest`;
   smoke run `egbar --once --json` from the built bundle on each runner; Windows installer via Inno Setup;
   `SHA256SUMS`; GitHub release with the three assets.
-- No secrets needed in CI (unsigned builds). No EG-FORGE runner (it may be offline).
+- No secrets needed in CI (unsigned builds). No home server runner (it may be offline).
 
 ## 10. Tests (pytest + pytest-qt)
 - Each source against fixtures: a local fake HTTP server for proxy routes (up, down, slow, 500, mixed routes), sample
@@ -218,10 +218,10 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 1. The owner approved this plan (§12 decisions).
 2. On this Mac the built `EG Bar.app` runs from the LaunchAgent in the real menu bar and shows live proxy routes,
    usage (Claude plan, proxy per model, OpenCode, DeepSeek) and harnesses (Claude Code, OpenCode, Agent Deck,
-   EG-FORGE), with one click opening each; the old EG Bar is retired (decision D4).
+   home server), with one click opening each; the old EG Bar is retired (decision D4).
 3. CI is green on all three OSes and the release workflow produces Mac, Windows and Linux assets.
 4. All gates pass: ruff format/check, pyright, pytest.
-5. `docs/STATUS.md` handoff written; EG-FORGE `docs/STATUS.md` and GENERAL `CLAUDE.md` map point to the new app.
+5. `docs/STATUS.md` handoff written; the server repo's `docs/STATUS.md` and GENERAL `CLAUDE.md` map point to the new app.
 
 ## 12. Owner decisions (with my recommendation)
 | # | Decision | Recommendation |
@@ -229,17 +229,17 @@ Missing key → that line says "key missing" with where to put it (clipboard met
 | D1 | Stack | **Python + PySide6 + PyInstaller** (§3). Runner-up: Tauri v2 if a ~10 MB app matters more than staying in Python. |
 | D2 | Repo name / visibility | **`RANDOM-RESOURCES-LABS/eg-bar`, private**, next to `eg-opencode` (owner, 2026-12-10; was `made-eg/eg-bar`). |
 | D3 | Distribution | **GitHub releases** + install scripts using `gh`, in-app updater with the token from Keychain / Credential Manager / `gh`. (A private repo needs a token to download; making the repo public would avoid that — no secrets are in it.) |
-| D4 | Replace the Mac EG Bar? | **Yes**: same LaunchAgent label; no old copy kept (owner 2026-12-11: one EG Bar on the computer; go back with `install.sh vX.Y.Z`); `EG-FORGE/mac/eg-bar` gets a README line pointing here (code left in place, nothing deleted). |
-| D5 | Per-model requests on the server | **Keep the read-only ssh probe** (works today, no server change). Windows then needs the `eg-forge` ssh key/config too; without it Windows shows route health only. Later option: a tiny read-only `/usage/today` endpoint on EG-FORGE (server change, your call). |
+| D4 | Replace the Mac EG Bar? | **Yes**: same LaunchAgent label; no old copy kept (owner 2026-12-11: one EG Bar on the computer; go back with `install.sh vX.Y.Z`); the server repo's `mac/eg-bar` gets a README line pointing here (code left in place, nothing deleted). |
+| D5 | Per-model requests on the server | **Keep the read-only ssh probe** (works today, no server change). Windows then needs the server's ssh key/config too; without it Windows shows route health only. Later option: a tiny read-only `/usage/today` endpoint on home server (server change, your call). |
 | D6 | Claude plan % on Windows | It comes from the Claude Code status line. **Add the same status-line writer to Windows' `~/.claude/settings.json`** (I give you one command); until then the line says "no data on this PC". |
 | D7 | Code signing | **Unsigned / ad-hoc** (personal use). Apple Developer ($99/yr) and a Windows certificate only if you want to hand it to others. |
 | D8 | Linux | **Build it in CI, mark "not tried on a real desktop"** until you have one to test on. |
-| D9 | EG-FORGE ssh from the app | The app makes the same read-only ssh check every minute as the current EG Bar does. Rule 1 of `EG_FORGE.md` asks before connecting: **approve this standing read-only check for the app** (no changes on EG-FORGE, ever). |
+| D9 | Home server ssh from the app | The app makes the same read-only ssh check every minute as the current EG Bar does. The owner's server rules ask before connecting: **approve this standing read-only check for the app** (no changes on home server, ever). |
 | D10 | Panel look | **Keep the old panel's layout** (owner already uses it) with the new Proxies/Harnesses sections; system font, system light/dark. |
 
 ## What was built (2026-12-11)
 As §4, with these differences: sources return raw data and `rules.py` builds every line (so one rule can use several
-sources, e.g. the EG-FORGE grace uses the proxy routes); `money.py`, `procs.py` (tool lookup + hard timeout that kills
+sources, e.g. the home server grace uses the proxy routes); `money.py`, `procs.py` (tool lookup + hard timeout that kills
 the whole process tree), `platform/cocoa.py` (pyobjc loaded by name so pyright checks the rest), `updater.py`; the
 old script's newer providers (Cerebras, Gemini, Cohere month, Cloudflare) are kept. Packaging: `packaging/egbar.spec`,
 `packaging/entry.py`, `packaging/windows/installer.iss`, `packaging/linux/egbar.desktop`, `scripts/install.sh`
@@ -255,7 +255,7 @@ DeepSeek, Moonshot global/China, OpenRouter), model servers from the usual local
 
 ## Not done (named)
 - Install on this Mac and retire the old Swift EG Bar (owner's look first; `scripts/install.sh`), then the README
-  pointer in `EG-FORGE/mac/eg-bar` and the GENERAL map (§11 items 2 and 5).
+  pointer in the server repo's `mac/eg-bar` and the GENERAL map (§11 items 2 and 5).
 - Windows: never run on the real PC; Claude/OpenCode app paths are the usual install folders, unverified.
 - Linux: built and smoke-run in CI only (D8).
 - Claude plan % on Windows needs the status-line writer there (D6).
