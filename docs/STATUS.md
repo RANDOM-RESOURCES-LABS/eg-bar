@@ -1,6 +1,14 @@
 # EG Bar 2 status
 
-## HANDOFF 2026-12-17 (later): history cleaned; 2.1.0 released while the repo was briefly public
+## HANDOFF 2026-12-17 (latest): repo public, CI green, 2.1.0 released
+- **Public for good** (owner: fine as long as nothing personal is in it). Code, scripts and packaging hold no
+  personal values (checked with git grep); the docs still name EG-FORGE and the owner's other projects as context.
+  GitHub About rewritten (no personal setup; providers, balances, local model servers) + topics `llm`, `local-llm`.
+- **CI fix:** `test_opencode_service_not_running` failed on Windows only: `shutil.which` returns `opencode.CMD`
+  (PATHEXT spelling); the test now compares without case. `v2.1.0` moved to that commit and released again.
+- The block below says the repo went private again and files were downloaded: superseded, neither was needed.
+
+## HANDOFF 2026-12-17 (later; superseded): history cleaned; 2.1.0 released while the repo was briefly public
 - **History rewritten** (`git filter-repo --replace-text`, all commits and messages): the owner's real home network
   address, Tailscale address, tailnet name and server MAC were replaced by example values (`192.168.1.20`,
   `100.64.0.10`, `tailnet-name`, `02:11:22:33:44:55`). All tags were moved to the new commits and force-pushed by the

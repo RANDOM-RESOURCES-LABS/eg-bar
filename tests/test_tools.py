@@ -70,7 +70,8 @@ def test_opencode_service_not_running(ctx: Context, make_tool: ToolMaker) -> Non
     make_tool("opencode", "print('service is not running'); sys.exit(1)")
     r = opencode.check(ctx)
     assert r.ok and r.data["installed"] and not r.data["running"] and r.data["sessions"] == []
-    assert r.data["cli"].endswith(("opencode", "opencode.cmd"))
+    # Windows: shutil.which adds the extension as PATHEXT spells it (`.CMD`); file names there ignore case
+    assert r.data["cli"].lower().endswith(("opencode", "opencode.cmd"))
 
 
 def test_agent_deck_from_recorded_json(ctx: Context, make_tool: ToolMaker, isolated: Path) -> None:
